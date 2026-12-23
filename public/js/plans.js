@@ -1,6 +1,6 @@
 import {
-  html, useEffect, useState, api, Icon, ErrorNote, Loading, Dialog, Top, Field, Named, Reps, Kilos,
-  useLoad, useAction, useWakeLock, comeBack, day, hour, span, today, plain, plural, andThen,
+  html, useEffect, useState, api, Icon, ErrorNote, Loading, Dialog, Top, Field, Named, Reps, Kilos, Todo,
+  useLoad, useAction, useWakeLock, comeBack, day, doubts, hour, span, today, plain, plural, andThen,
 } from './ui.js'
 import { Editor, Photos, Viewer, photoUrl } from './editor.js'
 import { Exercises } from './exercises.js'
@@ -22,7 +22,7 @@ function Sheets({ state, refresh }) {
   const old = state.plans.filter((p) => !p.active)
   const row = (p) => html`<li key=${p.id}><a href=${`#/schede/${p.id}`}>
     ${p.photo ? html`<img src=${photoUrl(p.photo)} alt="" loading="lazy" />` : html`<span class="thumb"><${Icon} name="clipboard-text" /></span>`}
-    <span>${p.name}<small>${period(p)}</small></span><${Icon} name="caret-right" /></a></li>`
+    <span>${p.name}<small>${period(p)}${p.todo > 0 && html`, <span class="unsure">${plural(p.todo, 'giorno', 'giorni')} da definire</span>`}</small></span><${Icon} name="caret-right" /></a></li>`
   const lists = html`<${Drafts} state=${state} refresh=${refresh} />
     ${!state.plans.length && !state.drafts.length && html`<p class="empty">Nessuna scheda. Dopo il caricamento: scheda in uso e storico con gli ultimi pesi.</p>`}
     ${state.plan && html`<section class="block"><h2>In uso</h2><ul class="rows">${state.plans.filter((p) => p.active).map(row)}</ul></section>`}
@@ -63,9 +63,10 @@ function Plan({ id, edit, found, back, state, refresh }) {
     <${ErrorNote}>${action.error}<//>
     <p class="summary">${period({ ...plan, workouts: state.plans.find((p) => p.id === plan.id)?.workouts })}</p>
     <${Photos} photos=${plan.photos.map((id) => ({ id }))} onOpen=${setViewed} />
-    ${plan.days.map((d) => html`<section class="block" key=${d.id}><h2>${d.name}</h2>
+    ${plan.days.map((d) => html`<section class="block" key=${d.id}><div class="day-head"><h2>${d.name}</h2>
+      ${(Boolean(plan.active) || d.todo) && html`<${Todo} on=${d.todo} disabled=${action.busy} onClick=${() => action.run(async () => { await api('PUT', `days/${d.id}`, { todo: !d.todo }); await refresh(); reload() })} />`}</div>
       <table class="board plan-list"><thead><tr><th scope="col">Esercizio</th><th scope="col">Ripetizioni</th><th scope="col">${plan.active ? 'Peso attuale' : 'Ultimo peso'}</th></tr></thead>
-        <tbody>${d.items.map((i, n) => html`<tr key=${n} class=${i.exerciseId === found ? 'on' : ''}><th scope="row"><span class="name"><${Named} item=${i}>${details(i)}<//></span></th><td class="reps"><${Reps} item=${i} /></td>
+        <tbody>${d.items.map((i, n) => html`<tr key=${n} class=${i.exerciseId === found ? 'on' : ''}><th scope="row"><${Named} item=${i} class=${`name ${doubts(i.doubt).name ? 'unsure' : ''}`}>${details(i)}<//></th><td class=${`reps ${doubts(i.doubt).sets ? 'unsure' : ''}`}><${Reps} item=${i} /></td>
           <td class="wide long">${lastWeight(i)}</td></tr>`)}</tbody></table>
     </section>`)}
     ${viewed && html`<${Viewer} ...${viewed} onClose=${() => setViewed(null)} />`}

@@ -66,14 +66,16 @@ function ditto(line, above) {
   return best
 }
 
-/** What the trainer wrote after the sets: { kg, perSide, notes, round }. A weight counts only beside "KG", and read twice alike. */
+/** What the trainer wrote after the sets: { kg, perSide, notes, round, hold }. A weight counts only beside "KG", and read twice alike. */
 function readTail({ tail, text }) {
   const good = tail.filter(([, fit]) => fit < 1.2).map(([token]) => token)
   const plainly = (n) => new RegExp(`(?<![\\d.,])${n.replace(',', '[.,-]')}\\s*KG|KG\\s*${n.replace(',', '[.,-]')}(?!\\w|[.,]\\w|\\W{0,2}\\d)`).test(text)
-  const out = { kg: [], perSide: false, notes: [], round: null }
+  const out = { kg: [], perSide: false, notes: [], round: null, hold: null }
   good.forEach((token, i) => {
     const alternate = /^X([2-5])(?:\/([2-5]))?(?:ALT)?$/.exec(token)
+    const held = /^ISO(\d)/.exec(token)
     if (alternate) out.round = Number(alternate[2] ?? alternate[1])
+    else if (held) out.hold = Number(held[1])
     else if (token === 'L') out.notes.push('lento')
     else if (token === 'STESSOCARICO') out.notes.push('stesso carico')
     else if (token === 'XBRACCIO') out.notes.push('per braccio')
@@ -155,7 +157,7 @@ export function composePlan(pages, habits) {
     const checkName = unknown || sure < SURE_NAME || (!line.ditto && (line.known < 2 || line.share < 0.7))
     const others = unknown ? rankExercises(line.label).map((r) => r.name) : byName.map(([n]) => n)
     line.item = {
-      label, name: unknown ? label : name, ...fromNotation(notation), rest: null, weights: tail.kg, perSide: tail.perSide, linked: false, notes: tail.notes.join(', '),
+      label, name: unknown ? label : name, ...fromNotation(notation), hold: tail.hold, rest: null, weights: tail.kg, perSide: tail.perSide, linked: false, notes: tail.notes.join(', '),
       // To remember a correction: what was read, and what it was taken for.
       read: line.label, proposed: name,
       unknown, check: checkName || checkSets, checkSets,
@@ -190,14 +192,18 @@ export function composePlan(pages, habits) {
 /** Where a line is: on the photo of the sheet, and its own picture among those of the rows (server/ocr.js). */
 const stripOf = (photo, { box, view }) => ({ photo, box, view })
 
-/** The same plan with the pictures of its rows as they were made by the last reading. pages: [{ photo, lines }]. */
+/**
+ * The same plan with the pictures of its rows as they were made by the last reading, and the isohold of the exercises
+ * checked before the reader knew about it. pages: [{ photo, lines }].
+ */
 export function freshStrips(plan, pages) {
   const middle = ([, y, , h]) => y + h / 2
   const fresh = (x) => {
     const lines = pages.find((p) => p.photo === x.strip?.photo)?.lines ?? []
     if (!lines.length) return x
     const far = (l) => Math.abs(middle(l.box) - middle(x.strip.box))
-    return { ...x, strip: stripOf(x.strip.photo, lines.reduce((best, l) => (far(l) < far(best) ? l : best))) }
+    const line = lines.reduce((best, l) => (far(l) < far(best) ? l : best))
+    return { ...x, strip: stripOf(x.strip.photo, line), ...(x.sets !== undefined && x.hold === undefined && { hold: readTail(line).hold }) }
   }
   return { ...plan, days: plan.days.map((d) => ({ ...d, items: d.items?.map(fresh) })), unread: plan.unread.map(fresh) }
 }

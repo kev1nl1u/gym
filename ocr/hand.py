@@ -89,6 +89,8 @@ LETTERS = {"S": "5", "O": "0", "I": "1L", "L": "1I", "Z": "2", "B": "8", "G": "6
 
 NUMBERS = [str(n) for n in [*range(1, 31), *range(35, 155, 5), *range(160, 310, 10)]] + [f"{n},5" for n in range(2, 80, 5)] + ["1,25", "3,75", "6,25", "8,75", "11,25", "13,75", "16,25", "18,75"]
 WORDS = ["KG", "XP", "X", "P", "XLATO", "XBRACCIO", "L", "X3ALT", "X2ALT", "X4ALT", "X2/3ALT", "X3", "X2", "X4", "SCALAPESO", "STESSOCARICO", "CORDA", "PESO", "*", '"', "("]
+# Seconds every repetition is held. So many signs hardly ever come together by chance: they cost less than a word.
+HOLDS = [(f'ISO{n}"', 0.5 if n == 2 else 1.0) for n in range(1, 6)]
 
 
 class Lexicon:
@@ -183,7 +185,7 @@ class Decoder:
 
     def __init__(self, names, sets):
         self.names, self.sets = Lexicon(names), Lexicon(sets, backwards=True)
-        tail = [(n, 1.0 + 0.25 * (n in "123")) for n in NUMBERS] + [(w, 2.0) for w in WORDS] + [(j, 2.5) for j in "-/+"]
+        tail = [(n, 1.0 + 0.25 * (n in "123")) for n in NUMBERS] + [(w, 2.0) for w in WORDS] + HOLDS + [(j, 2.5) for j in "-/+"]
         self.tail, self.tail_backwards = Lexicon(tail), Lexicon(tail, backwards=True)
 
     def line(self, steps):

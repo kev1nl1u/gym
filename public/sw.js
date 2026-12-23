@@ -25,6 +25,20 @@ self.addEventListener('fetch', (e) => {
   })())
 })
 
+// The end of a rest, sent by the server (server/push.js). With the app in sight its own clock says it.
+self.addEventListener('push', (e) => {
+  const { title, body } = e.data.json()
+  e.waitUntil((async () => {
+    const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    if (pages.some((p) => p.visibilityState === 'visible')) return
+    await self.registration.showNotification(title, { body, tag: 'recupero', renotify: true, vibrate: [250, 120, 250, 120, 250], icon: '/icons/icon-192.png', badge: '/icons/badge.png' })
+  })())
+})
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(([page]) => (page ? page.focus() : self.clients.openWindow('/'))))
+})
+
 /** Drops the files of the versions before this one. */
 async function forget(cache, current) {
   for (const { url } of await cache.keys()) {

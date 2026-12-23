@@ -118,7 +118,7 @@ function Session({ id, back, refresh }) {
     <${Top} title=${w.name} back=${back}><button class="square" aria-label="Elimina allenamento" onClick=${() => setConfirm(true)}><${Icon} name="trash" /></button><//>
     <p class="summary">${[day(w.started_at), w.finished_at && duration(w.started_at, w.finished_at), plural(w.sets.length, 'serie', 'serie'), volume && `volume ${big(volume)} kg`].filter(Boolean).join(', ')}</p>
     <table class="board"><thead><tr><th scope="col">Esercizio</th><th scope="col">Serie</th></tr></thead>
-      <tbody>${done.map((i) => html`<tr key=${i.key}><th scope="row"><span class="name"><${Named} item=${i}>${i.last ? `prima: ${describe(i.last.sets)}` : 'prima volta'}<//></span></th><td class="wide long"><b>${describe(i.sets)}</b></td></tr>`)}</tbody></table>
+      <tbody>${done.map((i) => html`<tr key=${i.key}><th scope="row"><${Named} item=${i}>${i.last ? `prima: ${describe(i.last.sets)}` : 'prima volta'}<//></th><td class="wide long"><b>${describe(i.sets)}</b></td></tr>`)}</tbody></table>
     ${confirm && html`<${Dialog} title="Eliminare l’allenamento?" onClose=${() => setConfirm(false)}>
       <p>Le serie verranno rimosse da storico e suggerimenti. Operazione irreversibile.</p>
       <${ErrorNote}>${action.error}<//>

@@ -1,6 +1,6 @@
 import {
   html, useMemo, useRef, useState, api, Icon, ErrorNote, Loading, Reps, Kilos,
-  useLoad, useScrollBack, andThen, day, leave, lookUp, plain, plural, planName, sameName,
+  useLoad, useScrollBack, andThen, day, leave, lookUp, plain, plural, planName,
 } from './ui.js'
 
 // Looking an exercise up in all the sheets: when it was done, for how many repetitions and with which weights.
@@ -45,7 +45,7 @@ function Sheet({ plan, items }) {
   return html`<section class="block">
     <h2><a href=${`#/schede/${id}`}><span>${name} <small>${until}</small></span><${Icon} name="caret-right" /></a></h2>
     <ul>${items.map((i, n) => html`<li key=${n}><a href=${`#/schede/${id}/esercizio/${i.exerciseId}`}>
-      <span class="name">${i.label}<small>${[!sameName(i.name, i.label) && i.name, i.day].filter(Boolean).join(', ')}</small></span>
+      <span class="name">${i.label}<small>${i.day}</small></span>
       <span class="reps"><${Reps} item=${i} /></span><span class="kilos"><${Used} item=${i} /></span></a></li>`)}</ul>
   </section>`
 }

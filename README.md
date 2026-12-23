@@ -12,8 +12,12 @@ scritta a mano, l'app la trasforma in testo, tu controlli e poi segni i pesi ser
 - **Da completare**: ogni foto caricata resta visibile finché la scheda non è salvata o la bozza eliminata. Ogni esercizio ha
   accanto la sua riga del foglio, dove leggere i pesi scritti a matita, e il campo per copiarli. La verifica si riprende da
   dove era rimasta, su qualsiasi dispositivo.
+- **Da definire**: un giorno non ancora fatto si lascia per dopo, dalla verifica o dalla scheda. Non va verificato per salvare, i suoi dubbi restano
+  segnati, ed è il prossimo proposto in Allenamento. Il segno sparisce da solo quando ogni esercizio ha un peso, scritto o registrato.
 - **Allenamento**: peso proposto per ogni serie, recupero, esercizi alternati, scarichi. `Tutte` segna un
   esercizio intero in un tocco.
+- **Fine recupero**: con l'app in vista basta il timer; a schermo bloccato o con un'altra app aperta arriva una notifica con la serie che segue. Il permesso
+  viene chiesto alla prima serie salvata, si spegne da Profilo.
 - **Progressi**: massimale stimato per esercizio, storico delle sedute. Ogni riga dell'elenco apre la sua scheda. Un esercizio fermo da più di
   4 settimane prosegue tratteggiato fino a oggi, con il numero in giallo: è la stima dagli altri esercizi. **Calcolatore**: esercizio, serie e
   ripetizioni danno il peso da usare, con gli altri esercizi dello stesso muscolo sotto. **Profilo**: massa corporea.
@@ -59,18 +63,25 @@ sé i propri esercizi, correzioni comprese. Eliminare la bozza elimina anche le 
 
 ### Nomi degli esercizi
 
-Ogni riga ha due nomi: `label`, quello scritto dal trainer, mostrato ovunque, e l'esercizio standard associato,
-sotto. "Pull down" e "Lat machine fr" possono puntare a "Lat machine": due righe e due pesi nella scheda, un solo
+Ogni riga ha due nomi: `label`, quello scritto dal trainer, l'unico mostrato, e l'esercizio standard associato, che compare
+toccando il nome. "Pull down" e "Lat machine fr" possono puntare a "Lat machine": due righe e due pesi nella scheda, un solo
 storico e un solo grafico. Il suggerimento parte dallo stesso nome e, se manca, dall'altro nome dello stesso
 esercizio. La ricerca trova nomi del trainer, nomi standard e sinonimi. I suggerimenti
 della verifica mostrano un solo nome, quello standard; `sameName` evita di ripetere due grafie dello stesso nome.
 
 Notazioni capite: `4x6-8`, `8-6-4-8`, `12+20`, `12-20` (due serie o intervallo, a scelta), `3x8+8 sc. 30%`, `3x8+ES+ES`, `4x8 pausa 30" max`,
 `2 set a scalare`, `4x6+6+6`, `3x6+1 set 21`, `6-4-2x2`, `3x isomix`, `3x45"`, graffe `x3 alt`, `x lato` / `xp`, giorni `A)`, `B:`, `Addome A`.
+Dopo ognuna `iso 2"` (isohold): ogni ripetizione tenuta 2 secondi in contrazione, nel campo `hold`.
 
 L'elenco standard si modifica da Schede > Elenco esercizi o dalla matita nella scelta dell'esercizio associato: nome, muscolo,
 attrezzo e nomi associati (`aliases`), che valgono più di quelli di base. `exercises.base` conserva il nome del catalogo:
 lettura e composizione usano quello, `called()` in `store.js` lo traduce nel nome scelto dal proprietario.
+
+### Giorni da definire
+
+`plan_days.todo`. Gli esercizi di quel giorno tengono in `plan_items.doubt` ciò che il lettore non ha capito, con le alternative, e "Modifica" li
+ripresenta come nella bozza. Un nome non riconosciuto ha per ora un esercizio suo: quando viene corretto, le serie registrate nel frattempo passano
+a quello giusto e il provvisorio sparisce.
 
 ### Caselle dei pesi e ordine
 
@@ -91,7 +102,7 @@ notazione dell'ultima volta. Una scelta manuale non viene cambiata. Sulle schede
 Nessuna AI. Con la scheda "In uso" l'editor mostra in verde, nelle caselle vuote, il peso per le ripetizioni richieste:
 
 1. ogni peso passato diventa una forza: formula di Epley, più il costo della tecnica (scarico 10%, a scalare 20%, esaurimento e isomix 25%,
-   alternato 10%, lento 10%);
+   alternato 10%, lento 10%, isohold 5% per ogni secondo, fino a 5);
 2. la forma di ogni periodo, generale e di ogni muscolo, si ricava dagli esercizi in comune tra le schede: un esercizio fermo da un anno segue i
    progressi degli altri, un po' di più quelli dello stesso muscolo;
 3. la forza di oggi è la media di quelle passate portate alla forma attuale: contano di più le recenti, quasi nulla quelle fuori scala.
@@ -124,6 +135,8 @@ Perché così, e quanto conta sulle schede vere:
 - meno di 4 settimane di pausa non tolgono forza ([metanalisi](https://www.researchgate.net/publication/235369521_Effect_of_training_cessation_on_muscular_performance_A_meta-analysis)): fino ad allora nessuna stima;
 - ripetizioni: la formula di Epley sbaglia quanto quella più recente, dipendente dal carico ([Marzagão 2026](https://arxiv.org/abs/2603.17495)); con percentuali diverse per esercizio
   ([Nuzzo 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC10933212/)) il risultato non migliora;
+- isohold: a parità di carico, ripetizioni di 8 secondi invece di 4 sono un terzo in meno ([Wilk 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC6006544/)). Tenerne
+  10 per 2 secondi vale quindi 13-14 ripetizioni normali: l'8-9% di peso in meno, arrotondato a 10. È una stima da studi: nelle schede i casi sono ancora pochi;
 - serie: ognuna toglie circa 0,8 ripetizioni alle successive, con 2 minuti di recupero ([Willardson 2006](https://paulogentil.com/pdf/The%20Effect%20of%20Rest%20Interval%20Length%20on%20the%20Sustainability%20of%20Squat%20and%20Bench%20Press%20Repetitions.pdf)). Tra 3 e 4 serie i pesi delle schede non cambiano: conta solo
   sotto le 3 e sopra le 4;
 - esercizi mai fatti: i rapporti tra pesi liberi sono gli standard di [strengthlevel.com](https://strengthlevel.com/strength-standards/male/kg) per 70 kg, simili a quelli dei preparatori ([Thibaudeau](https://thibarmy.com/know-your-ratios-destroy-weaknesses/)).
@@ -131,11 +144,21 @@ Perché così, e quanto conta sulle schede vere:
 
 ### Peso suggerito dopo il primo allenamento (`server/suggest.js`)
 
+Sotto il peso compare solo ciò che cambia da un allenamento all'altro della stessa scheda, o che si tratta di una stima; non da quali schede viene.
+
 Progressione doppia sull'ultima seduta della stessa scheda: tutte le ripetizioni fatte, uno scatto in più; troppo sotto, il peso più vicino a
 quello giusto; altrimenti stesso peso. Lo scatto si fa solo se la forza mostrata basta per le ripetizioni minime con il peso nuovo (Epley sul
 carico totale, bilanciere compreso, con il 6% di margine): da 100 a 105 kg subito, da 20 a 25 kg dopo aver fatto più ripetizioni, e il
 suggerimento dice quante. Senza questo controllo i pesi piccoli salivano e scendevano a ogni seduta: in una simulazione di 20 allenamenti
 su 14 esercizi le sedute non riuscite passano dal 28% al 7%. Più leggero dopo una pausa lunga. Senza storico: massa corporea.
+
+### Notifica di fine recupero (`server/push.js`, `public/js/push.js`)
+
+A telefono bloccato il timer della pagina si ferma, quindi avvisa il server, con Web Push. All'inizio del recupero la pagina manda quanto dura e cosa segue; se è
+in vista quando mancano 2 secondi lo annulla, e non parte niente. Il messaggio è cifrato per quel solo browser (RFC 8291): il servizio che lo consegna,
+Google per Chrome, vede un indirizzo e un blocco illeggibile. Le chiavi dell'app sono in `push-key.json`, accanto al database; nessun contatto
+viene indicato. L'app resta senza rete: consegna il messaggio a `server/sender.mjs`, un processo a parte che ha la rete ma non vede
+né dati né foto, e inoltra al massimo 4 KB e solo ai servizi push dei browser.
 
 ## Sviluppo
 
@@ -158,6 +181,7 @@ arriverebbe al telefono in ritardo. Una pagina rimasta aperta si ricarica da sol
 
 - Il login lo fa il proxy; l'app ricontrolla l'email e accetta modifiche solo dalla propria
   origine.
-- Il servizio non ha rete (`PrivateNetwork`): foto e dati non possono uscire dal server.
+- Il servizio non ha rete (`PrivateNetwork`): foto e dati non possono uscire dal server. L'unica uscita è la notifica di fine recupero, cifrata e
+  spedita da un processo che non li vede.
 - Dati in `~/.local/share/palestra`: `palestra.db`, `photos/` e `backup/`, con una copia del database al giorno (le ultime 14,
   poi una al mese per un anno). È sullo stesso disco: rimedia a un errore, non a un guasto.

@@ -34,7 +34,7 @@ export function lighterWeights(item, list) {
 /** The fields of a plan item for a notation such as "3x8+8 sc. 30%". */
 export function fromNotation(notation) {
   const found = notation && readSets(notation)
-  if (!found) return { sets: null, repsMin: null, repsMax: null, scheme: null, timed: false, finish: null }
+  if (!found) return { sets: null, repsMin: null, repsMax: null, scheme: null, timed: false, finish: null, hold: null }
   const { before, after, ...fields } = found
   return fields
 }

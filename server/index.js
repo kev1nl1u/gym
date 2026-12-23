@@ -8,6 +8,7 @@ import { openDb } from './db.js'
 import { keepBackups } from './backup.js'
 import { createStore } from './store.js'
 import { createReader } from './ocr.js'
+import { createRests, loadKeys, throughSocket } from './push.js'
 import { HttpError, readBody, readJson, text } from './util.js'
 
 process.umask(0o077)
@@ -30,6 +31,8 @@ const reader = createReader({
   failed: (id) => removePhotos(store.setPage(id, { failed: true, lines: [] })),
   idle: () => store.arrangeDrafts(),
 })
+
+const rests = createRests({ keys: loadKeys(config.dataDir), post: throughSocket(config.pushSocket) })
 
 function imageType(b) {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return ['jpg', 'image/jpeg']
@@ -69,6 +72,7 @@ const routes = [
   ['GET', '/api/exercises/:id/suggestion', ({ id, q }) => store.suggestFor(id, Number(q.get('workout')) || 0, text(q.get('label'), 'Nome', 80))],
 
   ['GET', '/api/days/:id', ({ id }) => store.day(id)],
+  ['PUT', '/api/days/:id', async ({ req, id }) => { store.markDay(id, await readJson(req)) }],
   ['GET', '/api/plans', () => store.sheets()],
   ['GET', '/api/plans/:id', ({ id }) => store.plan(id, true)],
   ['POST', '/api/plans', async ({ req }) => store.savePlan(await readJson(req))],
@@ -132,6 +136,10 @@ const routes = [
   ['POST', '/api/workouts/:id/sets', async ({ req, id }) => store.addSet(id, await readJson(req))],
   ['PUT', '/api/sets/:id', async ({ req, id }) => store.updateSet(id, await readJson(req))],
   ['DELETE', '/api/sets/:id', ({ id }) => { store.deleteSet(id) }],
+
+  // The end of a rest, for a phone that will be asleep: see push.js.
+  ['GET', '/api/rest', () => ({ key: rests.key })],
+  ['PUT', '/api/rest', async ({ req }) => { rests.set(await readJson(req)) }],
 
   ['PUT', '/api/settings', async ({ req }) => store.saveSettings(await readJson(req))],
   ['POST', '/api/body', async ({ req }) => store.saveBody(await readJson(req))],

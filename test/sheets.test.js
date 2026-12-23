@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { composePlan } from '../server/compose.js'
+import { composePlan, freshStrips } from '../server/compose.js'
 import { learnHabits } from '../server/habits.js'
 import { nameShapes, SET_SHAPES } from '../server/lexicon.js'
 import { nice, rankExercises } from '../server/names.js'
@@ -69,6 +69,17 @@ test('doubts are settled by the exercises around, or said', () => {
 test('quotes stand for the words above', () => {
   const plan = composePlan([page([...header(null), row('', 'LEG CURL', '3x8'), { ...row('" "', 'VERT', '3x12', { fit: 3 }) }])], habits)
   assert.deepEqual(plan.days[0].items.map((i) => [i.name, target(i)]), [['Leg curl', '3 × 8'], ['Leg curl verticale', '3 × 12']])
+})
+
+test('the isohold written after the sets', () => {
+  const read = page([...header(null), row('', 'PECK', '3x10', { tail: ['ISO2"'] }), row('', 'LEG CURL', '4x8'), row('', 'SHOULDER', '6-6-8-10')])
+  const plan = composePlan([read], habits)
+  const [day] = plan.days
+  assert.deepEqual(day.items.map((i) => [target(i), i.hold, i.check]), [['3 × 10 isohold 2"', 2, false], ['4 × 8', null, false], ['6-6-8-10', null, false]])
+  // A draft checked before the reader knew about it gets it from the photo; who took it off keeps it so.
+  const before = { ...plan, days: [{ ...day, items: day.items.map(({ hold, ...i }) => i) }] }
+  assert.deepEqual(freshStrips(before, [read]).days[0].items.map((i) => i.hold), [2, null, null])
+  assert.deepEqual(freshStrips({ ...plan, days: [{ ...day, items: day.items.map((i) => ({ ...i, hold: null })) }] }, [read]).days[0].items.map((i) => i.hold), [null, null, null])
 })
 
 test('photos of many sheets are put together', () => {

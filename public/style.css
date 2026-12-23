@@ -221,6 +221,8 @@ dialog[open] { animation: rise 220ms var(--out); }
 
 .attempt { padding: 0 var(--side) 8px; }
 .attempt h2 { font-size: var(--xl); }
+/* As tall as a fingertip, without moving what is around it. */
+.attempt h2 button { display: block; padding-block: 6px 16px; margin-block: -6px -16px; text-align: left; }
 .step { display: flex; justify-content: space-between; gap: 12px; margin-top: 2px; color: var(--dim); }
 .declared { --huge: min(112px, 29vw, 15dvh); display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 6px; font-weight: 800; }
 .declared[data-long="5"] { --huge: min(100px, 26vw, 15dvh); }
@@ -263,10 +265,10 @@ dialog[open] { animation: rise 220ms var(--out); }
 .reps small { display: block; white-space: nowrap; }
 .board .wide.next b { font-size: var(--xl); line-height: 1; font-weight: 800; color: var(--act); }
 .name { display: block; width: 100%; padding: 7px 0; text-align: left; overflow-wrap: anywhere; }
+button.name { min-height: var(--tap); }
 .name small { display: block; margin-top: 1px; }
-/* The standard exercise under the trainer's name: there to be recognised, not to be read each time. */
+/* The standard exercise behind a name, after a tap on it. */
 .standard { color: var(--plan); }
-.attempts .standard { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page .board tbody tr + tr { border-top: 1px solid var(--line); }
 
 .attempts { --column: 48px; table-layout: fixed; font-variant-numeric: normal; }
@@ -375,6 +377,7 @@ dialog[open] { animation: rise 220ms var(--out); }
 
 .block { margin-top: 22px; }
 .block > h2 { margin-bottom: 4px; }
+.day-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .top + .block { margin-top: 4px; }
 .block + .board { margin-top: 20px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; }
@@ -427,6 +430,7 @@ progress::-moz-progress-bar { background: var(--act); }
 .day-name:has(input:focus-visible) { border-color: var(--act); }
 .day-name input:focus-visible { outline: none; }
 .day-name .square { margin-right: -11px; }
+.day-end { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: var(--tap); padding-block: 8px 5px; text-align: left; }
 .item > span { min-width: 0; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
 button.item > .icon { width: 18px; height: 18px; color: var(--dim); transition: transform 200ms var(--out); }
@@ -438,7 +442,7 @@ button.item > .icon { width: 18px; height: 18px; color: var(--dim); transition: 
 .grip { display: grid; place-items: center; flex: none; width: 40px; height: var(--tap); margin-right: -10px; color: var(--dim); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 @media (hover: hover) { .grip:hover { color: var(--ink); } }
 .sorting { cursor: grabbing; user-select: none; -webkit-user-select: none; }
-.sorting .items > li > :not(.head), .sorting [data-day] > .link { display: none; }
+.sorting .items > li > :not(.head), .sorting .day-end { display: none; }
 .sorting [data-day] .items { min-height: 40px; }
 .items > li.lifted { position: relative; z-index: 2; border-color: transparent; border-radius: var(--radius); background: var(--band); box-shadow: 0 0 0 2px var(--act); pointer-events: none; }
 [data-drop="before"] { box-shadow: 0 -2px 0 var(--act); }
@@ -462,7 +466,7 @@ button.item > .icon { width: 18px; height: 18px; color: var(--dim); transition: 
 .weights .more { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border: 1px dashed var(--edge); border-radius: var(--radius); color: var(--act); }
 .weights .more .icon { width: 16px; height: 16px; }
 @media (hover: hover) { .weights .more:hover { background: var(--band); } }
-.weights .chip { padding-inline: 10px; margin-left: auto; font-size: var(--s); background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--dim); }
+.weights .chip { margin-left: auto; }
 .weights .chip[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--act); color: var(--act); }
 .meaning { padding-bottom: 12px; }
 .guesses { display: flex; gap: 6px; margin-inline: calc(-1 * var(--side)); padding: 2px var(--side) 10px; overflow-x: auto; scrollbar-width: none; }
@@ -472,6 +476,10 @@ button.item > .icon { width: 18px; height: 18px; color: var(--dim); transition: 
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 11px; border-radius: var(--radius); background: var(--button); font-weight: 600; }
 .chip.yes { background: none; box-shadow: inset 0 0 0 2px var(--act); color: var(--act); font-weight: 700; }
 .chip .icon { width: 16px; height: 16px; }
+/* On or off, quiet until pressed. */
+:is(.weights .chip, .chip.todo):not([aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--line); color: var(--dim); }
+:is(.weights .chip, .chip.todo) { flex: none; padding-inline: 10px; background: none; font-size: var(--s); }
+.chip.todo[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--check); color: var(--check); }
 @media (hover: hover) { .chip:hover { background: var(--button-hover); } .chip.yes:hover { background: var(--band); } }
 .form { display: grid; gap: 10px; padding: 2px 0 14px; }
 .tools { display: flex; gap: 4px; }

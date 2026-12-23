@@ -21,12 +21,13 @@ const COST = { drop: 0.1, scalare: 0.2, es: 0.25, isomix: 0.25 }
 const UNSAID = { scalare: 6 }
 const SLOW = 0.1
 const IN_TURN = 0.1
+const HELD = 0.05 // for every second of isohold, up to five
 // The same in every gym, while two machines are never alike.
 const FREE = ['manubri', 'bilanciere']
 
 const average = (list) => list.reduce((a, b) => a + b, 0) / list.length
 const effort = (reps) => -Math.log(share(reps))
-const cost = (item) => (COST[item.finish?.type] ?? 0) + (/\blent/i.test(item.notes ?? '') ? SLOW : 0) + (item.turn ? IN_TURN : 0)
+const cost = (item) => (COST[item.finish?.type] ?? 0) + (/\blent/i.test(item.notes ?? '') ? SLOW : 0) + (item.turn ? IN_TURN : 0) + HELD * Math.min(item.hold ?? 0, 5)
 
 /** Repetitions of a set of the sheet: the middle of "6-8". */
 export function asked(item, n = 0) {

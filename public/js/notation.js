@@ -6,10 +6,11 @@
 //   3x6+1 set 21     three sets of 6, one of 21  3x isomix         a technique with its own repetitions
 //   3x45", 3x30-60"  seconds                     12+20             a set of 12, one of 20
 //   12-20            the same, or a range: the user can switch     10 x3 alt  in turn with the next one
+//   3x10 iso 2"      isohold: every repetition is held in contraction for 2 seconds, after any of the others
 
 const straight = (s) => s.replace(/[×✕]|(?<=\d\s*)\*(?=\s*\d)/g, 'x').replace(/[–—−]/g, '-').replace(/[“”″]|''|’’/g, '"').replace(/[’′]/g, "'")
 const ES = '(?:es(?:aur\\w*)?|max|cedimento)(?![a-z])\\.?'
-const NONE = { sets: null, repsMin: null, repsMax: null, scheme: null, timed: false, finish: null }
+const NONE = { sets: null, repsMin: null, repsMax: null, scheme: null, timed: false, finish: null, hold: null }
 
 const FORMS = [
   [/(\d)\s*(?:x|sets?|serie)?\s*(?:x\s*)?a?\s*scal[a-z]*\.?/i, (m) => ({ sets: Number(m[1]), finish: { type: 'scalare' } })],
@@ -49,13 +50,28 @@ function readFinish(after, found) {
   return [null, 0]
 }
 
+// "iso 2"", "isohold 2 s"; not "iso 3x30"", which is a time. A number alone needs no unit: "iso 2".
+const HOLD = /(?<![a-z])iso(?:[\s-]*hold|metri[a-z]*)?[\s.:]*(\d{1,2})(?:\s*(?:"|s(?:ec[a-z]*)?(?![a-z])\.?)|(?!\d|\s*x\s*\d+(?!\s*(?:\/\s*\d\s*)?alt)))/i
+/** The line without its isohold, and how many seconds it is: ["3x10", 2]. */
+function takeHold(line) {
+  const m = HOLD.exec(line)
+  return m && Number(m[1]) ? [line.replace(m[0], ' '), Number(m[1])] : [line, null]
+}
+
 /**
- * The first notation on a line: { before, after, sets, repsMin, repsMax, scheme, timed, finish }, or null.
+ * The first notation on a line: { before, after, sets, repsMin, repsMax, scheme, timed, finish, hold }, or null.
  * Without a number of sets ("15-20", "30\"") it has `lone`; `pair` when "12-20" can be read both ways;
  * `round`: how many times it is done in turn with its neighbours.
  */
 export function readSets(text) {
   const line = straight(text)
+  const [rest, hold] = takeHold(line)
+  const found = hold && findSets(rest)
+  // Without repetitions to hold, "iso 30"" is a time.
+  return found && !found.timed ? { ...found, hold } : findSets(line)
+}
+
+function findSets(line) {
   for (const [form, read] of FORMS) {
     const m = new RegExp(`(?<![\\w.,/+-]|\\+\\s)${form.source}`, form.flags).exec(line)
     const found = m && read(m)
@@ -103,10 +119,11 @@ function readLone(line) {
 export function readNotation(text) {
   const line = straight(text).trim()
   // "12+20" and "12-10-8": one set for each number; "12-20 rip.": from 12 to 20, sets not said.
-  const list = /^\d{1,2}(?:\s*[-+]\s*\d{1,2})+$/.test(line) && pyramid(line.split(/[-+]/).map(Number))
-  if (list) return { ...NONE, ...list }
+  const [rest, held] = takeHold(line)
+  const list = /^\s*\d{1,2}(?:\s*[-+]\s*\d{1,2})+\s*$/.test(rest) && pyramid(rest.split(/[-+]/).map(Number))
+  if (list) return { ...NONE, ...list, hold: held }
   const found = readSets(line)
   if (!found || found.before.trim() || !/^\s*(?:rip[a-z]*\.?)?\s*$/i.test(found.after)) return null
-  const { sets, repsMin, repsMax, scheme, timed, finish } = found
-  return { sets, repsMin, repsMax, scheme, timed, finish }
+  const { sets, repsMin, repsMax, scheme, timed, finish, hold } = found
+  return { sets, repsMin, repsMax, scheme, timed, finish, hold }
 }

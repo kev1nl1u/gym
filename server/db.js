@@ -5,8 +5,11 @@ import { CATALOG, groupOf } from './catalog.js'
 
 // plan_items.scheme: JSON array of repetitions, one per set, when they differ (8-6-4-8).
 // plan_items.finish: JSON, what follows each set without a pause, with its lighter weights if noted (see public/js/shared.js).
+// plan_items.hold: seconds every repetition is held in contraction (isohold), if it is.
 // plan_items.weights: JSON array of the weights written on the sheet, one per set or a single one.
 // plan_items.weights_at: day those weights are from; a later session counts more, an earlier one less.
+// plan_days.todo: a day left for later. Its weights are still to be found, and its exercises need not be checked yet.
+// plan_items.doubt: JSON, what is still to be checked about an exercise of such a day (readDoubt in server/store.js).
 // plans: one is active; the others are the history, from started_on to ended_on.
 // label: the name the trainer wrote ("Pull down"), the one shown everywhere. exercise_id is the standard
 // exercise behind it ("Lat machine"), which joins history and suggestions across names.
@@ -76,7 +79,8 @@ CREATE TABLE IF NOT EXISTS plan_days (
   id INTEGER PRIMARY KEY,
   plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
   pos INTEGER NOT NULL,
-  name TEXT NOT NULL
+  name TEXT NOT NULL,
+  todo INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS plan_items (
   id INTEGER PRIMARY KEY,
@@ -89,6 +93,7 @@ CREATE TABLE IF NOT EXISTS plan_items (
   scheme TEXT,
   timed INTEGER NOT NULL DEFAULT 0,
   finish TEXT,
+  hold INTEGER,
   rest INTEGER,
   weights TEXT,
   weights_at TEXT NOT NULL,
@@ -96,7 +101,8 @@ CREATE TABLE IF NOT EXISTS plan_items (
   label TEXT NOT NULL DEFAULT '',
   linked INTEGER NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '',
-  strip TEXT
+  strip TEXT,
+  doubt TEXT
 );
 CREATE TABLE IF NOT EXISTS workouts (
   id INTEGER PRIMARY KEY,
@@ -167,6 +173,11 @@ const MIGRATIONS = [
   // Muscles become the seven groups of catalog.js.
   `UPDATE exercises SET muscle = CASE WHEN muscle = 'addome' THEN 'addominali' WHEN muscle IN ('quadricipiti', 'femorali', 'glutei', 'polpacci', 'adduttori', 'cardio', 'altro') THEN 'gambe'
      WHEN muscle IN ('lombari', 'trapezio') THEN 'schiena' WHEN muscle = 'avambracci' THEN 'bicipiti' ELSE muscle END;`,
+  // The reader finds the isohold too: photos still to be saved are read again.
+  `ALTER TABLE plan_items ADD COLUMN hold INTEGER;
+   UPDATE photos SET rows = NULL WHERE draft_id IS NOT NULL;`,
+  `ALTER TABLE plan_days ADD COLUMN todo INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE plan_items ADD COLUMN doubt TEXT;`,
 ]
 
 export function openDb(dataDir) {

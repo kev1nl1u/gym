@@ -50,8 +50,20 @@ test('shorthand typed in the app', () => {
   for (const [text, shown] of [
     ['4x8', '4 × 8'], ['4 x 6-8', '4 × 6-8'], ['8-6-4-8', '8-6-4-8'], ['12-10-8', '12-10-8'], ['3x8+8 sc 30%', '3 × 8 + 8 sc. 30%'], ['3x8 + ES + ES', '3 × 8 + ES + ES'],
     ['12+20', '12 + 20'], ['12-20', '12 + 20'], ['20-12', '20 + 12'], ['12-20 rip.', '12-20 rip.'], ['3x12-20', '3 × 12-20'], ['12 + 20', '12 + 20'], ['3xES', '3 × ES'], ['2 a scalare', '2 a scalare'], ['2 set a scalare', '2 a scalare'], ['3x45"', '3 × 45 s'], ['3x45 s', '3 × 45 s'], ['3 × 8 + 8 sc. 30%', '3 × 8 + 8 sc. 30%'], ['10x3', '10 × 3'],
+    ['3x10 iso 2"', '3 × 10 isohold 2"'], ['3x10 iso 2', '3 × 10 isohold 2"'], ['3 × 10 isohold 2"', '3 × 10 isohold 2"'], ['6-6-8-10 ISO 2 sec', '6-6-8-10 isohold 2"'], ['12+20 iso 2"', '12 + 20 isohold 2"'],
+    ['3x8 iso 3" + ES', '3 × 8 + ES isohold 3"'], ['3x isomix', '3 × isomix'],
   ]) assert.equal(readNotation(text) && target(readNotation(text)), shown, text)
-  for (const text of ['', 'ciao', '8', 'panca 4x8']) assert.equal(readNotation(text), null, text)
+  for (const text of ['', 'ciao', '8', 'panca 4x8', '3x10 iso', 'iso 30"']) assert.equal(readNotation(text), null, text)
+})
+
+test('isohold: repetitions held in contraction', () => {
+  const held = (line) => { const i = one(line); return [i.label, target(i), i.hold, i.weights.join(' '), i.notes] }
+  assert.deepEqual(held('PECK 3x10 ISO 2" 40'), ['Peck', '3 × 10 isohold 2"', 2, '40', ''])
+  assert.deepEqual(held('LEG EXTENSION 3x10 iso 2" x 40 kg'), ['Leg extension', '3 × 10 isohold 2"', 2, '40', ''])
+  assert.deepEqual(held('CALF MONOPODALICO 10 ISO 2" x3 alt'), ['Calf monopodalico', '3 × 10 isohold 2"', 2, '', ''])
+  // Another technique, and a time.
+  assert.deepEqual(held('PECK 4x isomix'), ['Peck', '4 × isomix', null, '', ''])
+  assert.deepEqual(held('PLANK ISO 3x30"').slice(1, 3), ['3 × 30 s', null])
 })
 
 test('date of a sheet, also without the year', () => {

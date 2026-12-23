@@ -1,4 +1,4 @@
-import { goal, sameName, stepFor, target as shown } from '../public/js/shared.js'
+import { goal, stepFor, target as shown } from '../public/js/shared.js'
 
 // Weight suggestion, no AI. On a sheet just started: forecast.js. From its first workout on, "double progression":
 // add reps up to the top of the range, then add weight.
@@ -7,6 +7,7 @@ const RESERVE = 2 // reps left in the tank when estimating a weight from a 1RM
 const SPARE = 1.06 // strength left to who completes every set: the first ones could have gone on
 const LEVEL = { principiante: 0.48, intermedio: 0.87, avanzato: 1.13 } // next to the ratios of the catalogue
 const DAY = 86_400_000
+const GUESS = 'Prima volta: stima prudente.'
 
 export const oneRepMax = (weight, reps) => (reps <= 1 ? weight : weight * (1 + Math.min(reps, 20) / 30))
 const weightFor = (max, reps) => max / (1 + Math.min(reps + RESERVE, 20) / 30)
@@ -44,7 +45,8 @@ export function said({ plan, item, sets, perSide }) {
  * person:  { mass, sex, level }
  * writtenAt: day of the weights in the plan; they count until the first session after it
  *
- * Returns { weights, basis, reason }: one weight per set, or a single one for all.
+ * Returns { weights, basis, reason }: one weight per set, or a single one for all. The reason says what changes from one
+ * workout to the next, or that it is a guess; where a first weight comes from is left out, asked by the owner.
  */
 export function suggest({ target, session: past, followed = true, forecast = null, person = {}, writtenAt = null, now = Date.now() }) {
   const { exercise, perSide } = target
@@ -60,23 +62,24 @@ export function suggest({ target, session: past, followed = true, forecast = nul
   /** Repetitions to do with a weight before the next one: enough for the fewest asked with that. */
   const toGoUp = (w, fewest) => Math.ceil(30 * (strength(w + step(w), fewest) / (SPARE * total(exercise, w, perSide)) - 1) - 1e-6)
   const written = target.weights?.length ? target.weights : null
-  // "Ultima volta (Pull down):" when the exercise had another name then.
-  const name = (s) => `${s?.plan ?? 'Ultima volta'}${s?.label && target.label && !sameName(s.label, target.label) ? ` (${s.label})` : ''}:`
-  const before = name(session)
+  const before = 'Ultima volta:'
 
   if (target.timed) {
     const best = session ? Math.max(...session.sets.map((s) => s.weight)) : written?.[0] ?? 0
-    return { weights: [best], basis: 'tempo', reason: session ? `${before} ${session.sets.map((s) => s.reps).join(', ')} s. Obiettivo: durata maggiore.` : 'Esercizio a tempo.' }
+    return { weights: [best], basis: 'tempo', reason: session && followed ? `${before} ${session.sets.map((s) => s.reps).join(', ')} s. Obiettivo: durata maggiore.` : '' }
   }
   if (written && (!session || !followed || (writtenAt && session.date.slice(0, 10) < writtenAt))) {
-    return { weights: written, basis: 'scheda', reason: `Peso indicato sulla scheda.${session ? ` ${before} ${said(past)}.` : ''}` }
+    return { weights: written, basis: 'scheda', reason: '' }
   }
   const start = followed && session ? null : forecast?.start(target)
-  if (start) return { weights: start.weights, basis: 'storico', reason: `${name(start.last)} ${said(start.last)}. Calcolato per ${shown(target) || '10 ripetizioni'}.` }
-  if (session?.sets.length) return apart ? fromPyramid() : fromSession()
+  if (start) return { weights: start.weights, basis: 'storico', reason: '' }
+  if (session?.sets.length) {
+    const next = apart ? fromPyramid() : fromSession()
+    return followed ? next : { ...next, reason: '' }
+  }
   if (exercise.equipment === 'corpo') return { weights: [0], basis: 'corpo', reason: 'Corpo libero. Zavorra solo oltre le ripetizioni previste.' }
   const guess = forecast?.guess(target)
-  if (guess) return { weights: guess.weights, basis: 'simili', reason: `Prima volta. Stima prudente ${guess.names.length ? `da ${guess.names.join(' e ')}` : `dagli altri esercizi di ${exercise.muscle}`}.` }
+  if (guess) return { weights: guess.weights, basis: 'simili', reason: GUESS }
   return fromMass()
 
   /** After a long break start lighter: 10% after a month, 20% after three. */
@@ -150,9 +153,9 @@ export function suggest({ target, session: past, followed = true, forecast = nul
   }
 
   function fromMass() {
-    if (!exercise.ratio) return { weights: [], basis: 'nessuna', reason: 'Prima volta. Inizia con un peso leggero.' }
-    if (!person.mass) return { weights: [], basis: 'nessuna', reason: 'Prima volta. Inserisci la massa corporea nel profilo per una stima.' }
+    if (!exercise.ratio) return { weights: [], basis: 'nessuna', reason: 'Prima volta: inizia con un peso leggero.' }
+    if (!person.mass) return { weights: [], basis: 'nessuna', reason: 'Prima volta: inserisci la massa corporea nel profilo per una stima.' }
     const max = person.mass * exercise.ratio * (LEVEL[person.level] ?? LEVEL.principiante) * (person.sex === 'f' ? 0.65 : 1)
-    return { weights: each(noted(exercise, max * 0.85, perSide)), basis: 'massa', reason: 'Prima volta. Stima dalla massa corporea, da verificare nel riscaldamento.' }
+    return { weights: each(noted(exercise, max * 0.85, perSide)), basis: 'massa', reason: GUESS }
   }
 }

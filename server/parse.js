@@ -95,7 +95,7 @@ export function parsePlan(source, extra = []) {
     const [match] = ranked
     const known = match.score >= 0.6
     const weights = readWeights(after)
-    const { sets = null, repsMin = null, repsMax = null, scheme = null, timed = false, finish = null, lone, pair, round } = found ?? {}
+    const { sets = null, repsMin = null, repsMax = null, scheme = null, timed = false, finish = null, hold = null, lone, pair, round } = found ?? {}
     if (!day) {
       open('Giorno A')
       day.untitled = true
@@ -103,7 +103,7 @@ export function parsePlan(source, extra = []) {
     day.items.push({
       label: nice(label).slice(0, 80),
       name: known ? match.name : nice(label).slice(0, 80),
-      sets, repsMin, repsMax, scheme, timed, finish, rest,
+      sets, repsMin, repsMax, scheme, timed, finish, hold, rest,
       weights: weights.list,
       perSide: weights.perSide,
       linked: false,

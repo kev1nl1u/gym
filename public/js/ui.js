@@ -1,10 +1,10 @@
 import { html, useEffect, useRef, useState } from '../vendor/preact.js'
 import { api } from './api.js'
-import { lighter, sameName, targetParts } from './shared.js'
+import { lighter, targetParts } from './shared.js'
 
 export * from '../vendor/preact.js'
 export { api } from './api.js'
-export { drops, goal, lighter, lookUp, moveItem, plain, planName, sameName, stepFor, target, targetParts, twoNumbers, UNDATED } from './shared.js'
+export { drops, goal, held, lighter, lookUp, moveItem, plain, planName, sameName, stepFor, target, targetParts, twoNumbers, UNDATED } from './shared.js'
 
 // --- Text ----------------------------------------------------------------------
 const decimal = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2, useGrouping: false })
@@ -208,6 +208,12 @@ export const Top = ({ title, back, children }) => html`<header class="top">
   <h1>${title}</h1>${children}
 </header>`
 
+/** Leaves a day for later: its weights are still to be found, and nothing in it has to be checked yet. */
+export const Todo = ({ on, ...props }) => html`<button type="button" class="chip todo" aria-pressed=${Boolean(on)} ...${props}>Da definire</button>`
+
+/** What is still to be checked about an exercise: { name, sets }. */
+export const doubts = (i) => ({ name: Boolean(i?.check && (i.unknown || i.guesses?.length || !i.checkSets)), sets: Boolean(i?.check && i.checkSets) })
+
 /** Sets and repetitions of an exercise, the column in the middle of every list; what goes on after a set is below them. */
 export function Reps({ item, none = '' }) {
   const [sets, more] = targetParts(item)
@@ -224,5 +230,8 @@ export function Kilos({ weights, perSide }) {
 /** "poi 25, 20 kg": the lighter weights that follow in the same set, when they were noted. */
 export const andThen = (i) => i.finish?.weights?.length > 0 && `poi ${lighter(i, i.last ? Math.max(...i.last.sets.map((s) => s.weight)) : null).map(num).join(', ')} kg`
 
-/** The name on the sheet and, below, the standard exercise it stands for when it is another one. */
-export const Named = ({ item, children }) => html`${item.label}${item.name && !sameName(item.name, item.label) && html`<small class="standard">${item.name}</small>`}${children && html`<small>${children}</small>`}`
+/** The name written on the sheet, with its notes below. A tap shows the standard exercise it stands for. */
+export function Named({ item, children, ...props }) {
+  const [open, setOpen] = useState(false)
+  return html`<button type="button" class="name" aria-expanded=${open} onClick=${() => setOpen(!open)} ...${props}>${item.label}${open && html`<small class="standard">${item.name}</small>`}${children && html`<small>${children}</small>`}</button>`
+}

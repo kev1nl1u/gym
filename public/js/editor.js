@@ -1,6 +1,6 @@
 import {
-  html, useEffect, useLayoutEffect, useRef, useState, api, Icon, ErrorNote, Dialog, NumberInput, DateInput, Top, Field, KindFields, Named, Reps,
-  useAction, planName, plural, target, twoNumbers, num, Choice, UNDATED, drops, lighter, moveItem,
+  html, useEffect, useLayoutEffect, useRef, useState, api, Icon, ErrorNote, Dialog, NumberInput, DateInput, Top, Field, KindFields, Reps, Todo,
+  useAction, doubts, planName, plural, target, twoNumbers, num, Choice, UNDATED, drops, lighter, moveItem,
 } from './ui.js'
 import { ExerciseSearch, exactExercise } from './exercises.js'
 import { readNotation } from './notation.js'
@@ -12,8 +12,8 @@ import { dragRow } from './drag.js'
 let keys = 0
 const signature = (i) => `${i.name} ${i.weights}`
 /** saved: a sheet already saved, where "per lato" is checked again only if the exercise or its weights change. */
-const withKeys = (days, saved) => days.map((d) => ({ ...d, key: ++keys, items: d.items.map((i) => ({ ...i, drops: i.drops ?? i.finish?.weights ?? [], ...(saved && { saved: signature(i) }), key: ++keys })) }))
-const emptyItem = (item) => ({ key: ++keys, label: '', name: '', sets: 3, repsMin: 10, repsMax: 10, scheme: null, timed: false, finish: null, rest: null, weights: [], drops: [], perSide: false, linked: false, notes: '', ...item })
+const withKeys = (days, saved) => days.map((d) => ({ ...d, key: ++keys, items: d.items.map(({ doubt, ...i }) => ({ ...i, ...doubt, drops: i.drops ?? i.finish?.weights ?? [], ...(saved && { saved: signature(i) }), key: ++keys })) }))
+const emptyItem = (item) => ({ key: ++keys, label: '', name: '', sets: 3, repsMin: 10, repsMax: 10, scheme: null, timed: false, finish: null, hold: null, rest: null, weights: [], drops: [], perSide: false, linked: false, notes: '', ...item })
 
 /** First letter not taken yet: "Giorno B" */
 function newDayName(days) {
@@ -70,7 +70,7 @@ function useTips(days, about) {
   const [tips, setTips] = useState({})
   const ask = JSON.stringify({ ...about, items: days.flatMap((d) => d.items.map((i, n) => ({
     key: i.key, name: i.name.trim() || i.label, label: i.label, sets: i.sets, repsMin: i.repsMin, repsMax: i.repsMax, scheme: i.scheme, timed: i.timed,
-    finish: i.finish && { ...i.finish, weights: null }, notes: i.notes, turn: i.linked || Boolean(d.items[n - 1]?.linked), weights: wholeWeights(i.weights), perSide: sideOf(i),
+    finish: i.finish && { ...i.finish, weights: null }, hold: i.hold, notes: i.notes, turn: i.linked || Boolean(d.items[n - 1]?.linked), weights: wholeWeights(i.weights), perSide: sideOf(i),
   }))) })
   useEffect(() => {
     let here = true
@@ -176,8 +176,10 @@ export function Editor({ state, refresh, plan, draftId, photos, title, back, pro
   const save = useAction()
   const reread = useAction()
   const items = days.flatMap((d) => d.items)
-  const checks = items.filter((i) => i.check).length
-  const weighed = items.filter((i) => i.weights.some((kg) => kg !== null)).length
+  // Days left for later are not to be checked now, and have no weights yet.
+  const due = days.filter((d) => !d.todo).flatMap((d) => d.items)
+  const checks = due.filter((i) => i.check).length
+  const weighed = due.filter((i) => i.weights.some((kg) => kg !== null)).length
   const wide = useWide()
   const looked = useRef(null) // last exercise shown by the button in the dock
   const [gone, setGone] = useState(null) // { text, undo } of what was just deleted
@@ -196,6 +198,7 @@ export function Editor({ state, refresh, plan, draftId, photos, title, back, pro
   }
   const draft = useAutosave(draftId, { ...plan, name, startedOn, dateDoubt, old: chosen, days, unread, rawText: raw })
 
+  const changeDay = (key, change) => setDays((list) => list.map((d) => (d.key === key ? { ...d, ...change } : d)))
   const changeItems = (key, change) => {
     save.setError(null)
     setDays((list) => list.map((d) => (d.key === key ? { ...d, items: change(d.items) } : d)))
@@ -233,34 +236,34 @@ export function Editor({ state, refresh, plan, draftId, photos, title, back, pro
     setDays((list) => {
       const at = list.findIndex((d) => d.key === dayKey)
       const day = list[at]
-      return [...list.slice(0, at), { ...day, items: day.items.slice(0, n) }, { key: ++keys, name: newDayName(list), items: day.items.slice(n) }, ...list.slice(at + 1)]
+      return [...list.slice(0, at), { ...day, items: day.items.slice(0, n) }, { key: ++keys, name: newDayName(list), todo: day.todo, items: day.items.slice(n) }, ...list.slice(at + 1)]
     })
   }
 
   const show = (key) => document.getElementById(`item-${key}`)?.scrollIntoView({ block: 'center' })
   /** The next doubt after the one shown before, then from the top again. */
   function nextCheck() {
-    const from = items.findIndex((i) => i.key === looked.current) + 1
-    const next = [...items.slice(from), ...items.slice(0, from)].find((i) => i.check)
+    const from = due.findIndex((i) => i.key === looked.current) + 1
+    const next = [...due.slice(from), ...due.slice(0, from)].find((i) => i.check)
     looked.current = next.key
     show(next.key)
   }
   const submit = () => save.run(() => {
     const unnamed = items.find((i) => !i.label.trim())
-    const unknown = items.find((i) => i.unknown)
+    const unknown = due.find((i) => i.unknown)
     if (unnamed) setOpen(unnamed.key)
     if (unnamed) throw new Error('Nome esercizio mancante.')
     if (unknown) {
       show(unknown.key)
       throw new Error(`“${unknown.label}” non riconosciuto. Seleziona l’esercizio o conferma il nome.`)
     }
-    return draft.hold(() => onSave({ name, startedOn, old, days: days.filter((d) => d.items.length || d.id).map((d) => ({ ...d, items: d.items.map((i) => finished(i, tipOf(i))) })), rawText: raw }))
+    return draft.hold(() => onSave({ name, startedOn, old, days: days.filter((d) => d.items.length || d.id || d.todo).map((d) => ({ ...d, items: d.items.map((i) => finished(i, tipOf(i))) })), rawText: raw }))
   })
 
   const tools = (id) => draftId && html`<${PhotoTools} key=${id} id=${id} failed=${photos.find((p) => p.id === id)?.failed} alone=${photos.length === 1} drafts=${state.drafts.filter((d) => d.id !== Number(draftId) && d.ready)}
     onDo=${(work) => draft.settle(work)} onDone=${onReload} />`
   return html`<main class=${`editor ${wide && photos.length ? 'with-photo' : ''}`}>
-    <${Top} title=${title} back=${back}>${items.length > 0 && !inUse && html`<small>Pesi ${weighed} di ${items.length}</small>`}<//>
+    <${Top} title=${title} back=${back}>${due.length > 0 && !inUse && html`<small>Pesi ${weighed} di ${due.length}</small>`}<//>
     <div class="scroll">
       <${ErrorNote}>${problem}<//>
       <${Photos} photos=${photos} onOpen=${setViewed} onAdd=${draftId && ((files) => draft.settle(async () => {
@@ -276,8 +279,8 @@ export function Editor({ state, refresh, plan, draftId, photos, title, back, pro
         ${items.some((i) => !isTyped(i) && tipOf(i)?.weights.some((kg) => kg > 0)) && html`<p class="hint tip">In verde i pesi suggeriti.</p>`}
       </div>
       ${days.map((d, at) => html`<section class="block" key=${d.key} data-day=${d.key}>
-        <div class="day-name"><input aria-label="Nome del giorno" value=${d.name} maxlength="60" onInput=${(e) => setDays((list) => list.map((x) => (x.key === d.key ? { ...x, name: e.target.value } : x)))} />
-          <small>${plural(d.items.length, 'esercizio', 'esercizi')}</small>
+        <div class="day-name"><input aria-label="Nome del giorno" value=${d.name} maxlength="60" onInput=${(e) => changeDay(d.key, { name: e.target.value })} />
+          <${Todo} on=${d.todo} onClick=${() => { save.setError(null); changeDay(d.key, { todo: !d.todo }) }} />
           <button class="square" aria-label=${`Elimina ${d.name}`} onClick=${() => removeDay(d, at)}><${Icon} name="trash" /></button></div>
         <ul class="items">${d.items.map((i, n) => html`<${Item} key=${i.key} item=${i} tip=${tipOf(i)} state=${state} refresh=${refresh}
           open=${open === i.key} toggle=${() => setOpen(open === i.key ? null : i.key)} last=${n === d.items.length - 1}
@@ -286,7 +289,8 @@ export function Editor({ state, refresh, plan, draftId, photos, title, back, pro
           onChange=${(change) => changeItem(d.key, i.key, change)}
           onPlace=${(day, to) => place(i.key, day, to)} onStep=${(by) => step(i.key, at, n, by)}
           onRemove=${() => removeItem(d, i, n)} />`)}</ul>
-        <button class="link" onClick=${() => addItem(d.key, emptyItem())}><${Icon} name="plus" />Aggiungi esercizio</button>
+        <div class="day-end"><button class="link" onClick=${() => addItem(d.key, emptyItem())}><${Icon} name="plus" />Aggiungi esercizio</button>
+          <small>${plural(d.items.length, 'esercizio', 'esercizi')}</small></div>
       </section>`)}
       <p class="aside"><button class="link" onClick=${() => setDays((list) => [...list, { key: ++keys, name: newDayName(list), items: [] }])}><${Icon} name="plus" />Aggiungi giorno</button></p>
 
@@ -450,20 +454,20 @@ function Weights({ item, tip, equipment, onChange }) {
 /** One exercise: what was read, the row of the sheet, its weights and, when in doubt, the likely answers. */
 function Item({ item, tip, state, refresh, open, toggle, onView, onChange, follow, onPlace, onStep, ...actions }) {
   const others = (item.guesses ?? []).filter((g) => g.name !== item.name).slice(0, 3)
-  const doubtName = item.check && (item.unknown || (item.guesses ?? []).length > 0 || !item.checkSets)
-  const notations = item.checkSets ? (item.setsGuesses ?? []).map((text) => ({ ...readNotation(text), text })).filter((r) => target(r) !== target(item)).slice(0, 3) : []
+  const doubtName = doubts(item).name
+  const notations = item.checkSets ? (item.setsGuesses ?? []).map((text) => ({ ...readNotation(text), hold: item.hold, text })).filter((r) => target(r) !== target(item)).slice(0, 3) : []
   const nameIs = (change) => onChange({ ...change, unknown: false, guesses: [], check: Boolean(item.checkSets) })
   const setsAre = ({ text, ...change }) => onChange({ ...change, checkSets: false, check: doubtName })
   const summary = [item.rest && `recupero ${item.rest} s`, item.linked && 'alternato', item.notes].filter(Boolean).join(', ')
   return html`<li id=${`item-${item.key}`} onFocusCapture=${follow && item.strip ? () => onView(item.strip) : undefined} class=${`${open ? 'open' : ''} ${item.check ? 'doubt' : ''}`}>
     <div class="head"><button class="item exercise" aria-expanded=${open} onClick=${toggle}>
-      <span class=${doubtName ? 'unsure' : ''}><${Named} item=${{ ...item, label: item.label || 'Nuovo esercizio' }}>${summary}<//></span>
+      <span class=${doubtName ? 'unsure' : ''}>${item.label || 'Nuovo esercizio'}${summary && html`<small>${summary}</small>`}</span>
       <span class=${`reps ${item.checkSets ? 'unsure' : ''}`}><${Reps} item=${item} none="serie mancanti" /></span><${Icon} name="caret-down" /></button>
       <button type="button" class="grip" aria-label=${`Sposta ${item.label || 'esercizio'}: trascina, o frecce su e giù`} onPointerDown=${(e) => dragRow(e, onPlace)}
         onKeyDown=${(e) => { const by = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (by) { e.preventDefault(); onStep(by) } }}><${Icon} name="list" /></button></div>
     ${item.strip?.view && html`<${Strip} ...${item.strip} onView=${onView} />`}
     ${doubtName && !open && html`<div class="guesses" role="group" aria-label=${`Quale esercizio è ${item.label}?`}>
-      <button class="chip yes" onClick=${() => nameIs({})}><${Icon} name="check" />${item.unknown ? 'Mantieni nome' : 'Conferma nome'}</button>
+      <button class="chip yes" onClick=${() => nameIs({})}><${Icon} name="check" />${item.unknown ? 'Mantieni nome' : item.name}</button>
       ${others.map((g) => html`<button key=${g.name} class="chip" onClick=${() => nameIs({ label: g.label, name: g.name })}>${g.name}</button>`)}</div>`}
     ${item.checkSets && !open && (twoNumbers(item) && !(item.sets > 2)
       ? html`<div class="stack meaning"><${Meaning} item=${item} onChange=${(change) => onChange({ ...change, ...((change.sets ?? null) !== null && { checkSets: false, check: doubtName }) })} /></div>`
@@ -493,7 +497,7 @@ function ItemForm({ item, state, refresh, last, onChange, onSplit, onRemove, onD
   useEffect(() => { if (!item.label) form.current.querySelector('input').focus() }, [])
   // The shorthand in the field follows what is chosen below it.
   const choose = (change) => { onChange(change); setNotation(target({ ...item, ...change })) }
-  const read = notation.trim() ? readNotation(notation) : { sets: null, repsMin: null, repsMax: null, scheme: null, timed: false, finish: null }
+  const read = notation.trim() ? readNotation(notation) : { sets: null, repsMin: null, repsMax: null, scheme: null, timed: false, finish: null, hold: null }
   return html`<div class="form" ref=${form}>
     <${Field} label="Nome sulla scheda"><input value=${item.label} maxlength="80" onInput=${(e) => rename(e.target.value)} /><//>
     <${Field} label="Esercizio associato" hint=${known ? 'Unisce storico e pesi, anche con nomi diversi.' : 'Nuovo esercizio. Attrezzo e muscolo servono alla stima del peso.'}>
@@ -501,7 +505,7 @@ function ItemForm({ item, state, refresh, last, onChange, onSplit, onRemove, onD
     ${searching && html`<${ExerciseSearch} title="Esercizio associato" state=${state} refresh=${refresh} onClose=${() => setSearching(false)}
       onPick=${({ exercise }) => { setSearching(false); onChange({ name: exercise.name, label: item.label || exercise.name, unknown: false, equipment: exercise.equipment, muscle: exercise.muscle }) }} />`}
     ${custom && html`<${KindFields} state=${state} value=${kind} onChange=${onChange} />`}
-    <${Field} label="Serie e ripetizioni" error=${!read} hint=${read ? (target(read) !== notation.trim() && (target(read) || 'Non indicate')) : 'Formato non valido. Esempi: 4x6-8, 12+20, 8-6-4-8, 3x8+8 sc. 30%, 3x8+ES+ES, 2 a scalare'}>
+    <${Field} label="Serie e ripetizioni" error=${!read} hint=${read ? (target(read) !== notation.trim() && (target(read) || 'Non indicate')) : 'Formato non valido. Esempi: 4x6-8, 12+20, 8-6-4-8, 3x10 iso 2", 3x8+8 sc. 30%, 3x8+ES+ES, 2 a scalare'}>
       <input value=${notation} autocapitalize="off" autocomplete="off" onInput=${(e) => { setNotation(e.target.value); const r = readNotation(e.target.value); if (r) onChange(r) }} /><//>
     <${Meaning} item=${item} onChange=${choose} />
     <${Field} label="Recupero (s)"><${NumberInput} whole value=${item.rest} onChange=${(rest) => onChange({ rest })} /><//>

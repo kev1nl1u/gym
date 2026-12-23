@@ -1,8 +1,9 @@
 import {
-  html, sameName, useEffect, useRef, useState, api, Icon, ErrorNote, Loading, Dialog, NumberInput, Top, Named,
-  useLoad, useAction, useWakeLock, num, big, ago, clock, plural, goal, lighter, stepFor, target, targetParts, isBodyweight,
+  html, useEffect, useRef, useState, api, Icon, ErrorNote, Loading, Dialog, NumberInput, Top, Named,
+  useLoad, useAction, useWakeLock, num, big, ago, clock, plural, goal, held, lighter, stepFor, target, targetParts, isBodyweight,
 } from './ui.js'
 import { Drafts, PlanSource } from './plans.js'
+import { clearReminders, remind } from './push.js'
 import { ExerciseSearch } from './exercises.js'
 
 const DEFAULT_REST = 90
@@ -30,10 +31,12 @@ const splitName = (name) => {
 /** Blocks that go along with a day, instead of taking their turn. */
 const isExtra = (d) => /^(addome|cardio|riscaldamento|extra)/i.test(d.name)
 
-/** The day after the last one done, in the order of the plan. */
+/** The first day still to be done for the first time, among the ones left for later; then the one after the last done, in the order of the plan. */
 function nextDay(all, lastByDay) {
   const turns = all.filter((d) => !isExtra(d))
   const days = turns.length ? turns : all
+  const open = days.find((d) => d.todo && d.items.length && !lastByDay[d.id])
+  if (open) return open
   const done = days.filter((d) => lastByDay[d.id])
   if (!done.length) return days[0]
   const last = done.reduce((a, b) => (lastByDay[a.id] > lastByDay[b.id] ? a : b))
@@ -50,13 +53,16 @@ function Days({ state, refresh }) {
   const start = useAction()
   const [short, title] = splitName(chosen.name)
   const last = state.lastByDay[chosen.id]
+  // Long names do not fit side by side: the chosen day is never cut.
+  const bar = useRef(null)
+  useEffect(() => bar.current.querySelector('[aria-pressed="true"]').scrollIntoView({ block: 'nearest', inline: 'nearest' }), [chosen.id])
 
   return html`<main class="session">
-    <nav class="days" aria-label="Giorni della scheda">${days.map((d) => html`
-      <button key=${d.id} aria-pressed=${d === chosen} onClick=${() => setId(d.id)}>${splitName(d.name)[0]}</button>`)}</nav>
+    <nav class="days" ref=${bar} aria-label="Giorni della scheda">${days.map((d) => html`
+      <button key=${d.id} class=${d.todo ? 'unsure' : ''} aria-pressed=${d === chosen} onClick=${() => setId(d.id)}>${splitName(d.name)[0]}${d.todo && html`<span class="sr">, da definire</span>`}</button>`)}</nav>
     <section class="lead">
       <h1>${title || short}</h1>
-      <p>${chosen === next && 'In programma. '}${last ? `Ultima volta: ${ago(last)}.` : 'Mai eseguito.'}</p>
+      <p>${chosen === next && 'In programma. '}${chosen.todo && html`<span class="unsure">Da definire. </span>`}${last ? `Ultima volta: ${ago(last)}.` : !chosen.todo && 'Mai eseguito.'}</p>
     </section>
     <div class="scroll">
       <${ErrorNote} retry=${reload}>${error}<//>
@@ -91,7 +97,7 @@ function DayBoard({ items }) {
         return html`<td key=${n} class="due"><span>${text ? num(text) : '-'}${below && html`<small>${below}</small>`}</span></td>`
       })
       return inLines(cells, columns).map((line, n, lines) => html`<tr key=${`${item.key}-${n}`}>
-        ${n === 0 && html`<th scope="row" rowspan=${lines.length}><span class="name"><${Named} item=${item}>${[technique(item), inTurn(items, item), item.perSide && 'kg per lato'].filter(Boolean).join(', ')}<//></span></th>`}
+        ${n === 0 && html`<th scope="row" rowspan=${lines.length}><${Named} item=${item}>${[how(item, items), item.perSide && 'kg per lato'].filter(Boolean).join(', ')}<//></th>`}
         ${line}${blanks(columns - line.length)}</tr>`)
     })}</tbody>
   </table>`
@@ -104,8 +110,11 @@ const blanks = (count) => Array.from({ length: count }, (_, k) => html`<td key=$
 const inTurn = (items, item) => group(items, item).length > 1 && 'alternato'
 
 /** How the sets are done, when their weight and repetitions do not say everything: "+ ES + ES", "a scalare". */
-const technique = (item) => [targetParts(item)[1] || { isomix: 'isomix', scalare: 'a scalare' }[item.finish?.type], then(item)].filter(Boolean).join(', ')
+const technique = (item) => [targetParts({ ...item, hold: null })[1] || { isomix: 'isomix', scalare: 'a scalare' }[item.finish?.type], held(item), then(item)].filter(Boolean).join(', ')
 const then = (item) => item.finish?.weights?.length > 0 && `poi ${lighter(item, item.suggestion.weights[0]).map(num).join(', ')} kg`
+
+/** The same, and whether it is done in turn with others: what is under the name on the board. */
+const how = (item, items) => [technique(item), inTurn(items, item)].filter(Boolean).join(', ')
 
 /** Sets that have a weight each, instead of the one just used. */
 const apart = (item) => Boolean(item.scheme) || item.suggestion.weights.length > 1
@@ -131,6 +140,8 @@ function group(items, item) {
 // `key`: exercise and name, because a sheet can have the same exercise under two names.
 const setsOf = (item, sets) => sets.filter((s) => s.key === item.key)
 const missing = (item, sets) => setsOf(item, sets).length < (item.sets ?? 1)
+/** Every set asked by the sheet is done. Exercises added on the way have no number of sets: they never end by themselves. */
+const isOver = (items, sets) => items.some((i) => i.sets) && items.every((i) => !i.sets || !missing(i, sets))
 const short = (item, set, n) => set.reps < (goal(item, n)?.min ?? 0)
 
 /** Where to go after a set: { item, rest }. Between two exercises done in turn there is no rest. */
@@ -177,6 +188,15 @@ function afterwards(item, weight) {
   return kg.length ? `a scalare: ${kg.join(' e ')} kg, senza pausa` : 'a scalare, senza pausa'
 }
 
+/** The set to do after the rest, for a notification: "Peck, serie 2 di 3: 10 kg × 10". null when all of them are done. */
+function ahead(item, sets) {
+  if (!missing(item, sets)) return null
+  const { weight, reps } = proposal(item, sets)
+  const load = isBodyweight(item, weight) || !weight ? '' : `${num(weight)} ${unit(item)} × `
+  return `${item.label}, serie ${setsOf(item, sets).length + 1}${item.sets ? ` di ${item.sets}` : ''}: ${load}${reps}${item.timed ? ' s' : load ? '' : ' rip.'}`
+}
+
+/** The clock of the rest: { until, next }, `next` as said by ahead(). */
 function useRest(workoutId) {
   const key = `rest-${workoutId}`
   const [rest, set] = useState(() => {
@@ -189,7 +209,21 @@ function useRest(workoutId) {
     set(value)
     if (value) localStorage.setItem(key, JSON.stringify(value))
     else localStorage.removeItem(key)
+    if (value || rest) remind(value?.next ? value : null)
   }
+  // The server says it when the page is not in sight; with the page in sight the clock is enough, and nothing is sent.
+  const latest = useRef(null)
+  latest.current = rest
+  useEffect(() => { if (left === 2 && document.visibilityState === 'visible') remind(null) }, [left])
+  useEffect(() => {
+    const turn = () => {
+      const { until, next } = latest.current ?? {}
+      if (document.visibilityState === 'visible') clearReminders()
+      else if (next && until > Date.now()) remind({ until, next })
+    }
+    document.addEventListener('visibilitychange', turn)
+    return () => document.removeEventListener('visibilitychange', turn)
+  }, [])
   useEffect(() => {
     if (!left) return
     const timer = setInterval(() => setNow(Date.now()), 250)
@@ -274,10 +308,15 @@ function Session({ workout, state, refresh }) {
     setVerdict({ uid: set.uid, good })
     const next = following(items, item, list)
     setMessage(`Serie ${done.length + 1} salvata${good ? '' : ', sotto le ripetizioni previste'}. ${next.item !== item ? `Ora ${next.item.label}.` : ''}`)
-    clockState.change(next.rest ? { until: Date.now() + (item.rest ?? DEFAULT_REST) * 1000 } : null)
+    const last = ends(list)
+    clockState.change(next.rest && !last ? { until: Date.now() + (item.rest ?? DEFAULT_REST) * 1000, next: ahead(next.item, list) } : null)
     send(set)
     select(next.item, list)
+    if (last) setDialog('finish')
   }
+
+  /** Whether the sheet is done with these sets, and was not before. */
+  const ends = (list) => isOver(items, list) && !isOver(items, sets)
 
   /** One tap for the whole exercise, when the sets were done without stopping to record them. */
   async function saveAll() {
@@ -296,6 +335,7 @@ function Session({ workout, state, refresh }) {
     setMessage(`${made.length} serie salvate. ${next.item !== item ? `Ora ${next.item.label}.` : ''}`)
     clockState.change(null)
     select(next.item, list)
+    if (ends(list)) setDialog('finish')
     // One after the other: the order of the sets is the order they arrive in.
     for (const set of made) await send(set)
   }
@@ -368,6 +408,10 @@ function Session({ workout, state, refresh }) {
             <button class="btn danger" disabled=${change.busy} onClick=${removeEdit}>Elimina serie</button>
             <button class="btn act" disabled=${change.busy || !ready(item, values)} onClick=${saveEdit}>Correggi serie</button>
           </div>`
+        : item.sets && isOver(items, sets) ? html`<div class="save">
+            <button class="btn act" onClick=${() => setDialog('finish')}>Termina allenamento</button>
+            <button class="btn" disabled=${!ready(item, values)} onClick=${save}>Serie extra</button>
+          </div>`
         : html`<div class="save">
             <button class="btn act" disabled=${!ready(item, values)} onClick=${save}>${ready(item, values) ? `Salva serie ${done.length + 1}` : 'Inserisci il peso'}</button>
             ${item.sets - done.length > 1 && ready(item, values) && html`<button class="btn" aria-label=${`Salva insieme le ${item.sets - done.length} serie rimaste`} onClick=${saveAll}>Tutte e ${item.sets - done.length}</button>`}
@@ -390,10 +434,11 @@ function Attempt({ item, items, done, editing, values, setValues }) {
   const extra = !editing && item.sets && done >= item.sets
   const turn = group(items, item)
   const partner = turn.length > 1 && turn[(turn.indexOf(item) + 1) % turn.length]
-  const then = [afterwards(item, values.weight), partner && `alternato con ${partner.label}`].filter(Boolean).join(', ')
+  const then = [item.hold && `isohold: ${item.hold} s in contrazione a ogni ripetizione`, afterwards(item, values.weight), partner && `alternato con ${partner.label}`].filter(Boolean).join(', ')
+  const why = editing ? 'Modifica i valori o elimina la serie.'
+    : [item.notes && `${item.notes[0].toUpperCase()}${item.notes.slice(1)}.`, done ? item.followed && lastTime(item) : item.suggestion.reason].filter(Boolean).join(' ')
   return html`<section class="attempt">
-    <h2>${item.label}</h2>
-    ${!sameName(item.name, item.label) && html`<p class="standard">${item.name}</p>`}
+    <${Title} key=${item.key} item=${item} />
     <p class="step">${editing ? `Correggi la serie ${editing}` : extra ? `Serie ${done + 1}, extra` : `Serie ${done + 1}${item.sets ? ` di ${item.sets}` : ''}`}<span>${target(item)}</span></p>
     <div class="declared" data-long=${free ? 2 : num(values.weight ?? 0).length}>
       ${free
@@ -401,19 +446,23 @@ function Attempt({ item, items, done, editing, values, setValues }) {
         : html`<span class="huge">${kg}<i>${unit(item)}</i></span><span class="side"><i>×</i>${reps}${item.timed && html`<i>s</i>`}</span>`}
     </div>
     ${then && html`<p class="then">${then[0].toUpperCase()}${then.slice(1)}</p>`}
-    <p class="why">${editing ? 'Modifica i valori o elimina la serie.' : [item.notes && `${item.notes[0].toUpperCase()}${item.notes.slice(1)}.`, done ? lastTime(item) : item.suggestion.reason].filter(Boolean).join(' ')}</p>
+    ${why && html`<p class="why">${why}</p>`}
   </section>`
 }
 
-function lastTime(item) {
-  if (!item.last) return 'Nessun dato precedente.'
-  const { sets, date, plan, label } = item.last
-  const other = label && !sameName(label, item.label) ? ` (${label})` : ''
+/** The name on the sheet; a tap on it shows the standard exercise behind. */
+function Title({ item }) {
+  const [open, setOpen] = useState(false)
+  return html`<h2><button type="button" aria-expanded=${open} onClick=${() => setOpen(!open)}>${item.label}</button></h2>
+    ${open && html`<p class="standard">${item.name}</p>`}`
+}
+
+function lastTime({ last: { sets, date } }) {
   const same = sets.every((s) => s.weight === sets[0].weight)
   const text = same
     ? `${sets[0].weight ? `${num(sets[0].weight)} kg × ` : ''}${sets.map((s) => s.reps).join(', ')}`
     : sets.map((s) => `${num(s.weight)} × ${s.reps}`).join(', ')
-  return `${plan ?? `Ultima volta, ${ago(date)}`}${other}: ${text}`
+  return `Ultima volta, ${ago(date)}: ${text}`
 }
 
 function Board({ items, sets, current, editing, values, fresh, onSelect, onEdit }) {
@@ -436,7 +485,7 @@ function Board({ items, sets, current, editing, values, fresh, onSelect, onEdit 
       const cells = Array.from({ length: width(item) }, (_, n) => cell(item, done, n))
       const lines = inLines(cells, columns)
       return lines.map((line, n) => html`<tr key=${`${item.key}-${n}`} class=${item === current ? 'on' : ''}>
-        ${n === 0 && html`<th scope="row" rowspan=${lines.length}><button class="name" aria-current=${item === current ? 'true' : undefined} onClick=${() => onSelect(item)}><${Named} item=${item}>${[technique(item), inTurn(items, item)].filter(Boolean).join(', ')}<//></button></th>`}
+        ${n === 0 && html`<th scope="row" rowspan=${lines.length}><button class="name" aria-current=${item === current ? 'true' : undefined} onClick=${() => onSelect(item)}>${item.label}${how(item, items) && html`<small>${how(item, items)}</small>`}</button></th>`}
         ${line}${blanks(columns - line.length)}
       </tr>`)
     })}</tbody>
@@ -491,15 +540,17 @@ function Clock({ state: { rest, left, change }, verdict }) {
   return html`<div class=${`clock ${over ? 'over' : ''}`}>
     ${verdict && html`<span key=${verdict.uid} class=${`lights ${verdict.good ? 'good' : 'bad'}`} role="img" aria-label=${verdict.good ? 'Serie valida' : 'Serie sotto le ripetizioni'}><i></i><i></i><i></i></span>`}
     <p role="timer">${over ? 'Recupero finito' : html`<span>Recupero</span> <b>${clock(left)}</b>`}</p>
-    ${!over && html`<button class="link" onClick=${() => change({ until: rest.until + 30_000 })}>+30 s</button>`}
+    ${!over && html`<button class="link" onClick=${() => change({ ...rest, until: rest.until + 30_000 })}>+30 s</button>`}
     <button class="link" onClick=${() => change(null)}>${over ? 'Chiudi' : 'Salta'}</button>
   </div>`
 }
 
 function Finish({ workout, sets, total, onClose, refresh }) {
   const { busy, error, run } = useAction()
-  const saved = sets.filter((s) => s.id)
-  const lost = sets.length - saved.length
+  // The last ones can still be on their way: they are waited for.
+  const lost = sets.filter((s) => s.failed).length
+  const waiting = sets.some((s) => !s.id && !s.failed)
+  const saved = sets.filter((s) => !s.failed)
   const volume = saved.reduce((n, s) => n + (s.timed ? 0 : s.weight * s.reps), 0)
   const minutes = Math.max(1, Math.round((Date.now() - new Date(workout.started_at)) / 60_000))
   return html`<${Dialog} title="Terminare l’allenamento?" onClose=${onClose}>
@@ -509,9 +560,10 @@ function Finish({ workout, sets, total, onClose, refresh }) {
     ${lost > 0 && html`<p>${plural(lost, 'serie non salvata andrà persa', 'serie non salvate andranno perse')}.</p>`}
     <${ErrorNote}>${error}<//>
     <div class="pair"><button class="btn" onClick=${onClose}>Continua</button>
-      <button class="btn act" disabled=${busy} onClick=${() => run(async () => {
+      <button class="btn act" disabled=${busy || waiting} onClick=${() => run(async () => {
         await api('POST', `workouts/${workout.id}/finish`, {})
         localStorage.removeItem(`rest-${workout.id}`)
+        remind(null)
         unsent.keep(workout.id, [])
         await refresh()
         if (saved.length) location.hash = `#/progressi/seduta/${workout.id}`

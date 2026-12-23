@@ -10,6 +10,8 @@ export const config = {
   // PALESTRA_LISTEN=host:port is for local tests only.
   listen: env.PALESTRA_LISTEN || null,
   publicOrigin: env.PALESTRA_ORIGIN || 'https://gym.example.com',
+  // Where server/sender.mjs listens.
+  pushSocket: env.PALESTRA_PUSH_SOCKET || '/run/palestra-push.sock',
   // The addresses that can come in, one for each line.
   emailsFile: env.PALESTRA_EMAILS_FILE || path.join(home, '.local/share/palestra/emails.txt'),
   dataDir: env.PALESTRA_DATA || path.join(home, '.local/share/palestra'),

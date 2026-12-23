@@ -188,7 +188,8 @@ One radius, 6px, on every control, image and dialog. Rows and bands are square a
 - **Pressed:** moves down 1px. **Focus:** 2px green outline, white on green buttons. **Disabled:** Current Band with Planned Grey text.
 
 ### Chips
-- Likely answers after a photo is read, for a name or for the sets: Control Grey, 40px, one answer each, names in full; the confirming one is outlined in green.
+- Likely answers after a photo is read, for a name or for the sets: Control Grey, 40px, one answer each, names in full; the confirming one is outlined in green and carries the standard name it confirms.
+- **On or off** (“per lato”, “Da definire”): a dim 1px outline until pressed, then 2px in green; in To Check for a day left for later, at the right of its name.
 
 ### Inputs / Fields
 - Label above, Deep Graphite, 1px Field Edge border. Hint or error below; an error turns border and hint to No Lift and says what would be accepted.
@@ -200,7 +201,7 @@ One radius, 6px, on every control, image and dialog. Rows and bands are square a
 - Tab bar with Phosphor icons (regular, filled when current) and always a label. Days, sections and choices are 40px blocks on Current Band; the current one is outlined in green.
 
 ### Lists of Exercises
-Name on the left, repetitions in the middle, weight on the right, at the same three widths on every screen (43, 25 and 32%), so the repetitions line up down the list. The repetitions are Lifted White at 700, never muted text under the name (asked by the owner); what goes on after a set ("+ ES + ES", "+ 8 sc. 30%") sits under them as a label. Under the name only the standard exercise and secondary notes. While checking a sheet the arrow takes the place of the weight.
+Name on the left, repetitions in the middle, weight on the right, at the same three widths on every screen (43, 25 and 32%), so the repetitions line up down the list. The repetitions are Lifted White at 700, never muted text under the name (asked by the owner); what goes on after a set ("+ ES + ES", "+ 8 sc. 30%") sits under them as a label. Under the name only secondary notes. While checking a sheet the arrow takes the place of the weight.
 
 ### The Attempt Board
 Rows are exercises, columns are sets. Done cells are buttons that reopen the set; the next one carries the declared weight in a green outline; planned ones show the weight to prepare with its repetitions under it. More than five sets continue on a second line.
@@ -208,7 +209,7 @@ Rows are exercises, columns are sets. Done cells are buttons that reopen the set
 The day before it is started has the same board, with every weight in green: all of them are declared.
 
 ### Referee Lights and Clock
-Saving a set lights three 13px circles one after the other (260ms each, 110ms apart): white when the repetitions were reached, red when short. The number settles from green to white in its column and the rest clock starts beside the lights. It is the only authored motion; with reduced motion everything is immediate.
+Saving a set lights three 13px circles one after the other (260ms each, 110ms apart): white when the repetitions were reached, red when short. The number settles from green to white in its column and the rest clock starts beside the lights. It is the only authored motion; with reduced motion everything is immediate. Out of sight the clock becomes a notification: “Recupero finito”, then the next set in one line.
 
 ### Looking an Exercise Up
 A search field on top of the sheets; from the second letter its results take the place of the lists. One group for each sheet, the latest first: its name, which opens it, then the exercises found, in the three columns of every list, with the standard name and the day below. When they are more than one, a row of choices keeps a single one. An exercise opens its sheet there, on a Current Band row; going back finds the search as it was left.
@@ -223,7 +224,7 @@ Third section of Progressi, on the same exercise as the chart. Sets and repetiti
 An arrow at the right end and the whole row to press, with a Current Band while it is pressed: the sheets in their list, the sessions under a chart, which open the sheet they are from at that exercise. The arrow back returns to the screen it was opened from, as it was left: same filters, same place.
 
 ### Two Names
-The trainer's name leads (Title); the standard exercise sits right below in Planned Grey, only when it adds something: never for another spelling of the same name ("Dips", "Croci cavi"). In searches the names from the owner's sheets come first, each with its standard exercise at the right.
+Lists, boards and titles show the trainer's name alone (asked by the owner). A tap on it opens the standard exercise right below, in Planned Grey, and another one closes it; where the row already does something else, as while checking a sheet or on the board of a workout, it is one step further, in the form or on the title. In searches the names from the owner's sheets come first, each with its standard exercise at the right.
 
 ### Drafts
 A sheet uploaded and not saved yet is a row like the saved ones, under “Da completare” and above the sheet in use: photo, name, what is left to do. The bin takes the place of the arrow, because deleting is the other way to close it.
@@ -241,7 +242,7 @@ While photos are read: one sentence with how many are done and how long is left,
 
 ### Do:
 - **Do** put the next weight first on any screen that is used during a workout.
-- **Do** say why a weight is suggested, in one plain sentence.
+- **Do** say what changes in a weight from one workout to the next, in one plain sentence; not the old data it comes from (asked by the owner).
 - **Do** write sets the way the trainer writes them: "4 × 6-8", "8-6-4-8", "3 × 8 + ES + ES".
 - **Do** keep the main action in the dock, within reach of the thumb.
 

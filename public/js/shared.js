@@ -78,11 +78,19 @@ export function twoNumbers(item) {
   return item.repsMin && !item.timed && item.repsMin < item.repsMax ? [item.repsMin, item.repsMax] : null
 }
 
+/** 'isohold 2"': every repetition is held in contraction for that long. */
+export const held = ({ hold }) => (hold ? `isohold ${hold}"` : '')
+
 /**
- * What to do, in two parts: the sets with their repetitions, and what goes on after each of them.
- * ["4 × 6-8", ""], ["8-6-4-8", ""], ["3 × 8", "+ ES + ES"], ["3 × 8", "+ 8 sc. 30%"], ["4 × 6+6+6", "a scalare"]
+ * What to do, in two parts: the sets with their repetitions, and how they are done or what goes on after each of them.
+ * ["4 × 6-8", ""], ["8-6-4-8", ""], ["3 × 8", "+ ES + ES"], ["3 × 8", "+ 8 sc. 30%"], ["4 × 6+6+6", "a scalare"], ["3 × 10", 'isohold 2"']
  */
 export function targetParts(item) {
+  const [sets, more] = setsOf(item)
+  return [sets, [more, held(item)].filter(Boolean).join(' ')]
+}
+
+function setsOf(item) {
   const { finish } = item
   if (finish?.type === 'isomix') return [`${item.sets ?? 1} × isomix`, '']
   const unit = item.timed ? ' s' : ''

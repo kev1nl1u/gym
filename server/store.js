@@ -173,6 +173,7 @@ export function createStore(db) {
 
   const plans = () => all(`SELECT p.id, p.name, p.active, p.started_on AS startedOn, p.ended_on AS endedOn,
       (SELECT count(*) FROM plan_days WHERE plan_id = p.id) AS days,
+      (SELECT count(*) FROM plan_days WHERE plan_id = p.id AND todo) AS todo,
       (SELECT count(DISTINCT w.workout_id) FROM workout_days w JOIN plan_days d ON d.id = w.day_id WHERE d.plan_id = p.id) AS workouts,
       (SELECT id FROM photos WHERE plan_id = p.id ORDER BY pos, id LIMIT 1) AS photo
     FROM plans p ORDER BY p.active DESC, p.started_on DESC, p.id DESC`)
@@ -182,7 +183,7 @@ export function createStore(db) {
     const p = need(get('SELECT * FROM plans WHERE id = ?', planId), 'Scheda')
     const basis = tips && p.active && basisFor(planId)
     p.photos = all('SELECT id FROM photos WHERE plan_id = ? ORDER BY pos, id', planId).map((r) => r.id)
-    p.days = all('SELECT id, name FROM plan_days WHERE plan_id = ? ORDER BY pos', planId)
+    p.days = all('SELECT id, name, todo FROM plan_days WHERE plan_id = ? ORDER BY pos', planId).map((d) => ({ ...d, todo: Boolean(d.todo) }))
     for (const d of p.days) {
       d.items = dayItems(d.id).map((i) => {
         const last = lastInPlan(p, i)
@@ -195,7 +196,7 @@ export function createStore(db) {
   /** The exercises of every sheet, the one in use and then the latest first, to look one up. */
   const sheets = () => plans().map(({ id: planId }) => ({
     id: planId,
-    items: plan(planId, true).days.flatMap((d) => d.items.map(({ strip, weightsAt, turn, rest, linked, notes, last, ...i }) => (
+    items: plan(planId, true).days.flatMap((d) => d.items.map(({ strip, weightsAt, turn, rest, linked, notes, last, doubt, ...i }) => (
       { ...i, day: d.name, last: last && { sets: last.sets.map(({ weight }) => ({ weight })) } }))),
   }))
 
@@ -223,11 +224,23 @@ export function createStore(db) {
 
   const json = (text) => (text ? JSON.parse(text) : null)
   const dayItems = (dayId) => all(`SELECT i.exercise_id AS exerciseId, i.label, e.name, e.equipment, i.per_side AS perSide, i.sets, i.reps_min AS repsMin,
-      i.reps_max AS repsMax, i.scheme, i.timed, i.finish, i.rest, i.weights, i.weights_at AS weightsAt, i.linked, i.notes, i.strip
+      i.reps_max AS repsMax, i.scheme, i.timed, i.finish, i.hold, i.rest, i.weights, i.weights_at AS weightsAt, i.linked, i.notes, i.strip, i.doubt
     FROM plan_items i JOIN exercises e ON e.id = i.exercise_id WHERE i.day_id = ? ORDER BY i.pos`, dayId)
-    .map((i) => ({ ...i, perSide: Boolean(i.perSide), timed: Boolean(i.timed), linked: Boolean(i.linked), scheme: json(i.scheme), finish: json(i.finish), weights: json(i.weights) ?? [], strip: json(i.strip) }))
+    .map((i) => ({ ...i, perSide: Boolean(i.perSide), timed: Boolean(i.timed), linked: Boolean(i.linked), scheme: json(i.scheme), finish: json(i.finish), weights: json(i.weights) ?? [], strip: json(i.strip), doubt: json(i.doubt) }))
     // Alternated with the next one, or with the one before.
     .map((i, n, list) => ({ ...i, turn: i.linked || Boolean(list[n - 1]?.linked) }))
+
+  /** Whether every exercise of a day has a weight on this sheet, written or lifted. */
+  function isDefined(dayId) {
+    const p = get('SELECT p.* FROM plan_days d JOIN plans p ON p.id = d.plan_id WHERE d.id = ?', dayId)
+    const items = dayItems(dayId)
+    return items.length > 0 && items.every((i) => i.equipment === 'corpo' || i.timed || lastInPlan(p, i))
+  }
+
+  /** A day is left for later, or not any more. */
+  function markDay(dayId, b) {
+    need(run('UPDATE plan_days SET todo = ? WHERE id = ?', b.todo ? 1 : 0, dayId).changes, 'Giorno')
+  }
 
   const itemsOf = (planId) => all('SELECT id FROM plan_days WHERE plan_id = ? ORDER BY pos', planId).flatMap((d) => dayItems(d.id))
   /** The sets of an entry for forecast.js: what is written on a sheet has the repetitions in the middle of the ones asked. */
@@ -243,6 +256,17 @@ export function createStore(db) {
     if (f.type === 'es') return { type: 'es', times: number(f.times ?? 1, `${who}, volte a esaurimento`, 1, 5, { int: true }), ...few(f.pauses, 'pause', 300) }
     if (f.type === 'drop') return { type: 'drop', reps: number(f.reps, `${who}, ripetizioni di scarico`, 1, 50, { required: true, int: true }), pct: number(f.pct, `${who}, percentuale di scarico`, 5, 90, { required: true, int: true }), ...noted }
     throw new HttpError(400, `${who}: tecnica non valida.`)
+  }
+
+  /** What is still to be checked about an exercise, as the editor needs it: see composePlan. null when nothing is. */
+  function readDoubt(i, who) {
+    if (!i.check) return null
+    const few = (v, read) => list(v ?? [], who, 20).slice(0, 5).map(read)
+    const short = (v) => text(v, who, 200)
+    return JSON.stringify({
+      check: true, checkSets: Boolean(i.checkSets), unknown: Boolean(i.unknown), read: short(i.read), proposed: short(i.proposed),
+      guesses: few(i.guesses, (g) => ({ label: short(g.label), name: short(g.name) })), setsGuesses: few(i.setsGuesses, short),
+    })
   }
 
   /** Where an exercise is on the photos: see stripOf in compose.js. */
@@ -261,6 +285,7 @@ export function createStore(db) {
     const days = list(sheet.days, 'Giorni', 14).map((d) => ({
       id: d.id ? id(d.id) : null,
       name: text(d.name, 'Nome del giorno', 60, { required: true }),
+      todo: d.todo ? 1 : 0,
       items: list(d.items, 'Esercizi', 40).map((i) => {
         const name = text(i.name, 'Nome dell’esercizio', 80, { required: true })
         const who = text(i.label, 'Nome sulla scheda', 80) || name
@@ -274,7 +299,9 @@ export function createStore(db) {
         return {
           name, label: who, lo, hi,
           // Another exercise than the one it was taken for: worth remembering.
-          read: i.proposed === name ? '' : text(i.read, 'Testo letto', 200),
+          read: i.unknown || i.proposed === name ? '' : text(i.read, 'Testo letto', 200),
+          doubt: d.todo ? readDoubt(i, who) : null,
+          was: i.exerciseId ? id(i.exerciseId) : null,
           strip: readStrip(i.strip, who),
           muscle: text(i.muscle, 'Muscolo', 40),
           equipment: text(i.equipment, 'Attrezzo', 40),
@@ -282,6 +309,7 @@ export function createStore(db) {
           scheme: scheme && JSON.stringify(scheme),
           timed: i.timed ? 1 : 0,
           finish: i.finish ? JSON.stringify(readFinish(i.finish, who)) : null,
+          hold: number(i.hold, `${who}, isohold`, 1, 60, { int: true }),
           perSide: i.perSide ? 1 : 0,
           linked: i.linked ? 1 : 0,
           rest: number(i.rest, `${who}, recupero`, 0, 900, { int: true }),
@@ -310,12 +338,15 @@ export function createStore(db) {
       const { ended_on: endedOn } = get('SELECT ended_on FROM plans WHERE id = ?', planId)
       // Weights left as they were keep their date, so what was lifted since still counts more.
       const dated = new Map(all(`SELECT i.exercise_id AS e, i.label, i.weights, i.weights_at AS at FROM plan_items i JOIN plan_days d ON d.id = i.day_id WHERE d.plan_id = ?`, planId).map((i) => [`${i.e} ${i.label} ${i.weights}`, i.at]))
+      // Exercises made for a name nobody had settled yet.
+      const unsettled = new Map(all(`SELECT i.exercise_id AS id, i.label FROM plan_items i JOIN plan_days d ON d.id = i.day_id WHERE d.plan_id = ? AND i.doubt ->> '$.unknown'`, planId).map((i) => [i.id, i.label]))
       // Days keep their id across edits, so past workouts stay linked to them.
-      const old = new Set(all('SELECT id FROM plan_days WHERE plan_id = ?', planId).map((d) => d.id))
+      const before = new Map(all('SELECT id, todo FROM plan_days WHERE plan_id = ?', planId).map((d) => [d.id, d.todo]))
+      const old = new Set(before.keys())
       days.forEach((d, pos) => {
         let dayId = d.id
-        if (dayId && old.delete(dayId)) run('UPDATE plan_days SET name = ?, pos = ? WHERE id = ?', d.name, pos, dayId)
-        else dayId = run('INSERT INTO plan_days (plan_id, pos, name) VALUES (?, ?, ?)', planId, pos, d.name).lastInsertRowid
+        if (dayId && old.delete(dayId)) run('UPDATE plan_days SET name = ?, pos = ?, todo = ? WHERE id = ?', d.name, pos, d.todo, dayId)
+        else dayId = Number(run('INSERT INTO plan_days (plan_id, pos, name, todo) VALUES (?, ?, ?, ?)', planId, pos, d.name, d.todo).lastInsertRowid)
         run('DELETE FROM plan_items WHERE day_id = ?', dayId)
         const taken = new Set()
         d.items.forEach((i, n) => {
@@ -325,13 +356,24 @@ export function createStore(db) {
           let { label } = i
           for (let k = 2; taken.has(label.toLowerCase()); k++) label = `${i.label} (${k})`
           taken.add(label.toLowerCase())
+          // Its name is settled now: what was lifted in the meantime follows.
+          if (unsettled.has(i.was) && exerciseId !== i.was) {
+            run(`UPDATE sets SET exercise_id = ?, label = ? WHERE exercise_id = ? AND label = ? AND workout_id IN
+              (SELECT l.workout_id FROM workout_days l JOIN plan_days d ON d.id = l.day_id WHERE d.plan_id = ?)`, exerciseId, label, i.was, unsettled.get(i.was), planId)
+          }
           run(`INSERT INTO plan_items
-            (day_id, pos, exercise_id, sets, reps_min, reps_max, scheme, timed, finish, rest, weights, weights_at, per_side, label, linked, notes, strip)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          dayId, n, exerciseId, i.sets, i.lo, i.hi, i.scheme, i.timed, i.finish, i.rest, i.weights, dated.get(`${exerciseId} ${label} ${i.weights}`) ?? endedOn ?? today(), i.perSide, label, i.linked && n < d.items.length - 1 ? 1 : 0, i.notes, i.strip)
+            (day_id, pos, exercise_id, sets, reps_min, reps_max, scheme, timed, finish, hold, rest, weights, weights_at, per_side, label, linked, notes, strip, doubt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          dayId, n, exerciseId, i.sets, i.lo, i.hi, i.scheme, i.timed, i.finish, i.hold, i.rest, i.weights, dated.get(`${exerciseId} ${label} ${i.weights}`) ?? endedOn ?? today(), i.perSide, label, i.linked && n < d.items.length - 1 ? 1 : 0, i.notes, i.strip, i.doubt)
         })
+        // Left for later the last time, and its weights are all there now.
+        if (d.todo && before.get(dayId) && d.items.some((i) => i.weights !== '[]') && isDefined(dayId)) markDay(dayId, { todo: false })
       })
       for (const gone of old) run('DELETE FROM plan_days WHERE id = ?', gone)
+      for (const e of unsettled.keys()) {
+        run(`DELETE FROM exercises WHERE id = ? AND base IS NULL AND NOT EXISTS (SELECT 1 FROM plan_items WHERE exercise_id = exercises.id)
+          AND NOT EXISTS (SELECT 1 FROM sets WHERE exercise_id = exercises.id) AND NOT EXISTS (SELECT 1 FROM aliases WHERE exercise_id = exercises.id)`, e)
+      }
       for (const photo of photoIds) run('UPDATE photos SET plan_id = ?, draft_id = NULL WHERE id = ? AND plan_id IS NULL', planId, photo)
       if (draftId) {
         run('UPDATE photos SET plan_id = ?, draft_id = NULL WHERE draft_id = ?', planId, draftId)
@@ -386,11 +428,12 @@ export function createStore(db) {
     const photos = all('SELECT id, rows IS NOT NULL AS read FROM photos WHERE draft_id = ? ORDER BY pos, id', d.id)
     const data = json(d.data)
     const items = data?.days.flatMap((x) => x.items) ?? []
+    const due = data?.days.filter((x) => !x.todo).flatMap((x) => x.items) ?? []
     return {
       id: d.id, name: data?.name ?? null, createdAt: d.created_at,
       // The day in the editor when the sheet had none is not to be compared with the others.
       startedOn: data?.name === UNDATED ? null : data?.startedOn ?? null, dateDoubt: Boolean(data?.dateDoubt), photos: photos.map((p) => ({ id: p.id, cropped: Boolean(p.read) })),
-      ready: Boolean(data) && photos.every((p) => p.read), items: items.length, checks: items.filter((i) => i.check).length,
+      ready: Boolean(data) && photos.every((p) => p.read), items: items.length, checks: due.filter((i) => i.check).length,
     }
   })
 
@@ -614,6 +657,7 @@ export function createStore(db) {
       step: forecast().step(exercise) < stepFor(exercise.equipment) ? forecast().step(exercise) : null,
       perSide,
       last: session,
+      followed,
       suggestion: suggest({ target, session: own, followed, forecast: forecast(), person: person(), writtenAt: item.weightsAt }),
     }
   }
@@ -632,7 +676,7 @@ export function createStore(db) {
       const item = {
         exerciseId: exercise.id, label: text(i.label, 'Nome', 80) || exercise.name, sets: count(i.sets, 20), repsMin: count(i.repsMin, 3600), repsMax: count(i.repsMax, 3600),
         scheme: Array.isArray(i.scheme) && i.scheme.length && i.scheme.length <= 12 && i.scheme.every((r) => count(r, 100)) ? i.scheme : null,
-        timed: Boolean(i.timed), finish: readFinish(i.finish, exercise.name), notes: text(i.notes, 'Note', 200), turn: Boolean(i.turn), weights: [],
+        timed: Boolean(i.timed), finish: readFinish(i.finish, exercise.name), hold: count(i.hold, 60), notes: text(i.notes, 'Note', 200), turn: Boolean(i.turn), weights: [],
       }
       const typed = list(i.weights ?? [], 'Pesi', 12).filter((kg) => typeof kg === 'number' && kg > 0)
       const sets = typed.length ? written({ ...item, weights: typed }).map((s, n) => ({ ...s, reps: asked(item, n) })) : []
@@ -687,13 +731,15 @@ export function createStore(db) {
     return w
   }
 
-  const freeItem = (exerciseId, label, timed = false) => ({ exerciseId, label, sets: null, repsMin: null, repsMax: null, scheme: null, timed, finish: null, rest: null, weights: [], linked: false, notes: '', free: true })
+  const freeItem = (exerciseId, label, timed = false) => ({ exerciseId, label, sets: null, repsMin: null, repsMax: null, scheme: null, timed, finish: null, hold: null, rest: null, weights: [], linked: false, notes: '', free: true })
 
   function finishWorkout(workoutId) {
     need(get('SELECT 1 FROM workouts WHERE id = ?', workoutId), 'Allenamento')
     // An empty workout was opened by mistake: do not keep it.
     if (!get('SELECT 1 FROM sets WHERE workout_id = ?', workoutId)) run('DELETE FROM workouts WHERE id = ?', workoutId)
     else run('UPDATE workouts SET finished_at = COALESCE(finished_at, ?) WHERE id = ?', now(), workoutId)
+    // A day left for later was done, and nothing is missing.
+    for (const d of all('SELECT d.id FROM workout_days w JOIN plan_days d ON d.id = w.day_id WHERE w.workout_id = ? AND d.todo', workoutId)) if (isDefined(d.id)) markDay(d.id, { todo: false })
   }
 
   const setValues = (b) => [
@@ -830,7 +876,7 @@ export function createStore(db) {
   }
 
   return {
-    state, vocabulary, createExercise, updateExercise, moveLabel, deleteExercise, day, plan, sheets, savePlan, deletePlan, activate, archive,
+    state, vocabulary, createExercise, updateExercise, moveLabel, deleteExercise, day, markDay, plan, sheets, savePlan, deletePlan, activate, archive,
     parse, typed, newDraft, draft, openDraft, saveDraft, deleteDraft, addPhoto, setPage, movePhoto, arrangeDrafts, adoptPhotos, startWorkout, addDay, workout, finishWorkout,
     deleteWorkout: (w) => run('DELETE FROM workouts WHERE id = ?', w),
     suggestFor(exerciseId, workoutId, label) {
