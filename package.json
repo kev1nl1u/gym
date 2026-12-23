@@ -1,0 +1,12 @@
+{
+  "name": "palestra",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Private PWA to track gym plans, sets and weights.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}

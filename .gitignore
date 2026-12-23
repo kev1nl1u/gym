@@ -1,0 +1,5 @@
+node_modules/
+ocr/venv/
+ocr/models/
+__pycache__/
+data/
