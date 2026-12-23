@@ -200,6 +200,9 @@ One radius, 6px, on every control, image and dialog. Rows and bands are square a
 ### Navigation
 - Tab bar with Phosphor icons (regular, filled when current) and always a label. Days, sections and choices are 40px blocks on Current Band; the current one is outlined in green.
 
+### Offer to Install
+A line on Current Band above the tabs, only on their first screens and never during a workout: the icon, one sentence, “Installa” as green text (the filled button of the screen stays the only one) and a cross. Once refused it does not come back; the profile keeps the entry.
+
 ### Lists of Exercises
 Name on the left, repetitions in the middle, weight on the right, at the same three widths on every screen (43, 25 and 32%), so the repetitions line up down the list. The repetitions are Lifted White at 700, never muted text under the name (asked by the owner); what goes on after a set ("+ ES + ES", "+ 8 sc. 30%") sits under them as a label. Under the name only secondary notes. While checking a sheet the arrow takes the place of the weight.
 

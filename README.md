@@ -22,6 +22,9 @@ scritta a mano, l'app la trasforma in testo, tu controlli e poi segni i pesi ser
   4 settimane prosegue tratteggiato fino a oggi, con il numero in giallo: è la stima dagli altri esercizi. **Calcolatore**: esercizio, serie e
   ripetizioni danno il peso da usare, con gli altri esercizi dello stesso muscolo sotto. **Profilo**: massa corporea.
 
+- **Installazione**: quando il browser la consente, una riga sopra le schede in basso apre la sua finestra. Chiusa o rifiutata non torna; resta la voce in
+  Profilo. Mai durante un allenamento.
+
 ## Come è fatta
 
 - `server/`: Node 22 senza dipendenze, SQLite con `node:sqlite`. API JSON su `/api/*`.

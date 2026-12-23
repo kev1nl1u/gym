@@ -3,6 +3,7 @@ import { Training } from './training.js'
 import { Plans } from './plans.js'
 import { Progress } from './progress.js'
 import { Profile } from './profile.js'
+import { InstallBanner } from './install.js'
 
 const TABS = [
   ['', 'Allenamento', 'barbell', Training],
@@ -46,6 +47,7 @@ function App() {
     ${state
       ? html`<${Screen} key=${slug} path=${rest} state=${state} setState=${setState} refresh=${refresh} />`
       : html`<main class="page"><${Top} title=${title} /><${ErrorNote} retry=${load}>${error}<//>${!error && html`<${Loading} />`}</main>`}
+    ${state && !rest.length && !(state.open && Screen === Training) && html`<${InstallBanner} />`}
     <nav class="tabs" aria-label="Principale">${TABS.map(([s, name, icon]) => html`
       <a key=${s} href=${`#/${s}`} aria-current=${s === slug ? 'page' : undefined}><${Icon} name=${s === slug ? `${icon}-fill` : icon} />${name}</a>`)}</nav>`
 }

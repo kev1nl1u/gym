@@ -2,6 +2,7 @@ import {
   html, useState, api, Icon, ErrorNote, NumberInput, DateInput, Top, Field, Choice, useAction, num, day, today,
 } from './ui.js'
 import { LineChart } from './chart.js'
+import { useInstall } from './install.js'
 import { choosePush, pushState } from './push.js'
 
 const WHEN = {
@@ -26,6 +27,7 @@ export function Profile({ state, setState }) {
   const weigh = useAction()
   const prefs = useAction()
   const last = body.at(-1)
+  const { install } = useInstall()
 
   const setPref = (change) => {
     const before = settings
@@ -61,6 +63,7 @@ export function Profile({ state, setState }) {
       <p class="hint">Peso calcolato dall’ultima seduta. Nuovi esercizi: stima da schede precedenti, esercizi simili o massa corporea.</p>
     </section>
     <${Reminder} />
-    <p class="aside"><a class="link" href="https://auth.example.com/oauth2/sign_out?rd=https%3A%2F%2Fgym.example.com%2F"><${Icon} name="sign-out" />Esci</a></p>
+    <p class="aside">${install && html`<button class="link" onClick=${install}><${Icon} name="download-simple" />Installa app</button>`}
+      <a class="link" href="https://auth.example.com/oauth2/sign_out?rd=https%3A%2F%2Fgym.example.com%2F"><${Icon} name="sign-out" />Esci</a></p>
   </main>`
 }

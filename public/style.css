@@ -91,6 +91,12 @@ main { min-height: 0; padding-top: env(safe-area-inset-top); }
 .tabs a { display: grid; justify-items: center; gap: 1px; padding: 5px 0 3px; font-size: var(--xs); font-weight: 600; color: var(--dim); text-decoration: none; }
 .tabs a[aria-current] { color: var(--act); }
 
+/* The offer to install the app: a line above the tabs, only on their first screens. */
+.install { display: flex; align-items: center; gap: 12px; padding: 6px var(--side); background: var(--band); }
+.install img { width: 32px; height: 32px; }
+.install p { flex: 1; font-weight: 600; line-height: 1.2; }
+.install .square { margin: 0 -11px 0 -8px; }
+
 .top { display: flex; align-items: center; gap: 8px; min-height: 52px; padding-block: 4px; }
 .page > .top { position: sticky; top: 0; z-index: 1; background: var(--bg); }
 .top h1 { flex: 1; }
@@ -551,8 +557,9 @@ button.item > .icon { width: 18px; height: 18px; color: var(--dim); transition: 
 /* --- Wide screens: tabs on the side, attempt and board side by side ----------------------------------- */
 @media (min-width: 900px) {
   :root { --side: 28px; }
-  #app { grid-template: minmax(0, 1fr) / 176px minmax(0, 1fr); }
-  .tabs { order: -1; grid-template-columns: 1fr; align-content: start; gap: 4px; padding: 16px 10px; }
+  #app { grid-template: minmax(0, 1fr) auto / 176px minmax(0, 1fr); }
+  .install { grid-column: 2; }
+  .tabs { order: -1; grid-row: 1 / -1; grid-template-columns: 1fr; align-content: start; gap: 4px; padding: 16px 10px; }
   .tabs a { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 10px; font-size: var(--m); border-radius: var(--radius); }
   .page > * { max-width: 660px; }
   .page .board { max-width: calc(660px + 2 * var(--side)); }
