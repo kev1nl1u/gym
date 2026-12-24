@@ -15,22 +15,34 @@ scritta a mano, l'app la trasforma in testo, tu controlli e poi segni i pesi ser
 - **Da definire**: un giorno non ancora fatto si lascia per dopo, dalla verifica o dalla scheda. Non va verificato per salvare, i suoi dubbi restano
   segnati, ed è il prossimo proposto in Allenamento. Il segno sparisce da solo quando ogni esercizio ha un peso, scritto o registrato.
 - **Allenamento**: peso proposto per ogni serie, recupero, esercizi alternati, scarichi. `Tutte` segna un
-  esercizio intero in un tocco.
+  esercizio intero in un tocco. Finisce con l'ultima serie, anche se `Termina` si tocca dopo; lasciato aperto, si chiude da solo dopo 6 ore.
+  Finito, dalla seduta in Progressi si tocca una serie per correggerla, eliminarla o aggiungerne un'altra.
+- **Ordine ed esercizi**: le tre barre accanto a ogni esercizio lo spostano sopra o sotto, prima di iniziare o durante l'allenamento; quelli alternati si
+  spostano insieme. `Aggiungi esercizio` chiede serie e ripetizioni e propone il peso: da fare subito o in fondo. Vale solo per quell'allenamento, la scheda
+  resta com'è. Si può aggiungere anche a una seduta finita, se un esercizio non era stato segnato.
+- **Senza rete**: l'app si apre lo stesso e l'allenamento si fa dall'inizio alla fine. Le serie restano sul dispositivo e partono da sole, in ordine,
+  quando la rete torna o alla prossima apertura; una riga dice quante sono. Schede e progressi già visti si rileggono, il resto aspetta la rete.
+- **Più dispositivi**: tornando sull'app si vede ciò che è cambiato altrove, dalla scheda all'allenamento in corso.
 - **Fine recupero**: con l'app in vista basta il timer; a schermo bloccato o con un'altra app aperta arriva una notifica con la serie che segue. Il permesso
   viene chiesto alla prima serie salvata, si spegne da Profilo.
 - **Progressi**: massimale stimato per esercizio, storico delle sedute. Ogni riga dell'elenco apre la sua scheda. Un esercizio fermo da più di
   4 settimane prosegue tratteggiato fino a oggi, con il numero in giallo: è la stima dagli altri esercizi. **Calcolatore**: esercizio, serie e
   ripetizioni danno il peso da usare, con gli altri esercizi dello stesso muscolo sotto. **Profilo**: massa corporea.
 
+- **Pause**: in Schede, accanto a Storico, si segna un periodo senza palestra. Compare tra le schede, nel grafico e nello storico; la scheda di prima finisce
+  quando la pausa inizia, e al ritorno i pesi proposti ripartono più leggeri.
+
 - **Installazione**: quando il browser la consente, una riga sopra le schede in basso apre la sua finestra. Chiusa o rifiutata non torna; resta la voce in
   Profilo. Mai durante un allenamento.
 
 ## Come è fatta
 
-- `server/`: Node 22 senza dipendenze, SQLite con `node:sqlite`. API JSON su `/api/*`.
+- `server/`: Node 22 senza dipendenze, SQLite con `node:sqlite`. API JSON su `/api/*`. `app.js` è l'app, senza nulla del server attorno: la usano
+  `index.js`, il server web, e la pagina dell'app Android.
 - `public/`: Preact + htm serviti come sono, nessuna compilazione. `js/notation.js` e `js/shared.js` sono usati
-  anche dal server. Provenienza dei file di terzi: `public/vendor/NOTICE.txt`.
+  anche dal server. Provenienza dei file di terzi: `public/vendor/NOTICE.txt`. Senza rete: `sw.js`, `js/api.js` e `js/workouts.js`.
 - `ocr/`: lettura delle foto in Python, su CPU, 5-14 secondi l'una. Nessun modello linguistico, la foto resta qui.
+- `android/`: la stessa app in un APK, tutta sul telefono. Vedi [App Android](#app-android).
 - Prodotto: `PRODUCT.md`. Sistema visivo: `DESIGN.md`.
 
 ### Lettura della scheda
@@ -78,7 +90,9 @@ Dopo ognuna `iso 2"` (isohold): ogni ripetizione tenuta 2 secondi in contrazione
 
 L'elenco standard si modifica da Schede > Elenco esercizi o dalla matita nella scelta dell'esercizio associato: nome, muscolo,
 attrezzo e nomi associati (`aliases`), che valgono più di quelli di base. `exercises.base` conserva il nome del catalogo:
-lettura e composizione usano quello, `called()` in `store.js` lo traduce nel nome scelto dal proprietario.
+lettura e composizione usano quello, `called()` in `store.js` lo traduce nel nome scelto dal proprietario. Una voce nuova in
+`server/catalog.js` con lo stesso nome di un esercizio aggiunto a mano ne prende il posto al riavvio (`setUp` in `db.js`), con le sue
+schede e i suoi pesi: nessun doppione, né qui né sui telefoni.
 
 ### Giorni da definire
 
@@ -91,7 +105,25 @@ a quello giusto e il provvisorio sparisce.
 Una casella per serie se le ripetizioni cambiano, una per ogni scalo se il peso scende dentro la serie (`6+6+6`: 3, `+8 sc. 30%`: 2,
 `2 a scalare`: 3). I pesi dopo il primo stanno in `finish.weights`, fuori da grafico e massimali; quelli vuoti sono calcolati (`lighter`).
 Il "+" aggiunge uno scalo o, nelle serie uguali, il peso della serie dopo. Le tre barre spostano l'esercizio (`drag.js`), anche con
-le frecce della tastiera; gli esercizi alternati restano insieme (`moveItem`).
+le frecce della tastiera; gli esercizi alternati restano insieme (`moveItem`). Un tocco più breve di 0,15 secondi non sposta niente: era per scorrere.
+
+### Allenamenti e rete (`public/js/workouts.js`, `saveWorkout` in `server/store.js`)
+
+Ogni cosa fatta in allenamento cambia prima la copia sul dispositivo (`localStorage`), poi parte. C'è una sola richiesta, `POST /api/workouts`: dice le serie
+nuove o corrette, quelle tolte, i giorni della scheda, se è finito. Allenamenti e serie hanno un codice (`uid`) e un orario dati dal dispositivo, quindi
+ripeterla non fa danni e può arrivare ore dopo. Parte una richiesta alla volta con tutto ciò che manca, perciò l'ordine è quello delle serie; dopo un
+errore di rete riprova dopo 1, 2, 4, 8 e poi ogni 15 secondi, e subito quando la rete o la pagina tornano.
+
+- L'ordine degli esercizi e quelli aggiunti (`workout_items`) partono solo se cambiati, con l'elenco intero: vale l'ultimo arrivato. Un esercizio aggiunto ha
+  serie, ripetizioni e peso come uno della scheda (`suggestFor`); senza rete il peso viene dalle forze dell'ultima volta (`GET /api/strengths`), con la formula del
+  calcolatore. La volta dopo vengono proposte le stesse serie e ripetizioni. Ciò che si sposta prima di iniziare resta sul dispositivo finché non si inizia.
+- I pesi proposti non cambiano durante l'allenamento, in qualunque ordine si faccia: le sue serie contano dalla volta dopo (`except` in `lifted`).
+- Un allenamento iniziato altrove prosegue qui. Eliminato altrove sparisce, ma le serie fatte dopo ne formano uno nuovo. Iniziarne un altro chiude quello aperto.
+- Una serie che il server non accetta resta segnata e non blocca le altre.
+- `sw.js` conserva una versione intera delle pagine per volta: se un aggiornamento si interrompe resta quella di prima. Con poco segnale, dopo 3 secondi
+  si apre quella conservata.
+- `api.js` tiene l'ultima risposta delle domande utili senza rete. `GET /api/state` basta per allenarsi: ha i giorni della scheda in uso con i pesi proposti.
+- Login scaduto: l'allenamento continua, con "Accedi" quando si vuole. "Esci" cancella dal dispositivo dati e serie, e avvisa se qualcuna non è ancora partita.
 
 ### Peso per lato (`server/side.js`)
 
@@ -112,7 +144,8 @@ Nessuna AI. Con la scheda "In uso" l'editor mostra in verde, nelle caselle vuote
    È una sola per esercizio: con meno ripetizioni il peso non è mai più basso. Mai oltre il 15% dall'ultima volta, e mai sotto se l'esercizio era nella scheda precedente;
 4. nelle piramidi la serie più pesante segue la formula, le altre scendono di più; arrotondamento agli scatti usati su quell'attrezzo,
    al più vicino ma mai oltre il 10% sopra il calcolo;
-5. esercizio mai fatto: stima da quelli dello stesso muscolo, prima i più simili (movimento, attrezzo), ridotta del 15%.
+5. esercizio mai fatto: stima da quelli dello stesso muscolo, prima i più simili (movimento, attrezzo), ridotta del 15%;
+6. dopo una pausa segnata, meno 10% se è durata più di un mese, meno 20% oltre i tre: vedi [Pause](#pause).
 
 Editor, pagina della scheda e primo allenamento usano la stessa funzione (`withSuggestion`), quindi propongono lo stesso peso. I suggeriti non
 vengono salvati come pesi usati: non entrano in storico e grafico finché non si registra un allenamento o non si scrivono a mano.
@@ -120,6 +153,21 @@ vengono salvati come pesi usati: non entrano in storico e grafico finché non si
 Misura: 13 schede vere (2022-2026), ognuna prevista solo con le precedenti, 202 esercizi già fatti. Scarto tipico dal peso usato 11%, entro uno
 scatto nel 62% dei casi (70% nel 2025-2026); con le prime regole 25% e 36%. Esercizi mai fatti: scarto tipico 19%, con le prime regole 25%. Si ripete, su una copia
 del database, con `node tools/replay.mjs ~/.local/share/palestra`.
+
+### Pause
+
+`pauses`: dal giorno in cui ci si è fermati a quello in cui si è ripreso. Una pausa che arriva fino alla scheda dopo, o a meno di due settimane, dice quando la
+vecchia è stata lasciata (`LEFT` in `store.js`): i suoi ultimi pesi hanno quella data. Se dopo la pausa ci sono allenamenti con quella scheda, è durata fino alla
+nuova. Non si salva se si sovrappone a un'altra, o se nel periodo ci sono allenamenti o una scheda intera.
+
+Al ritorno il peso è più leggero come dopo una lunga assenza dalla stessa scheda (10% oltre 28 giorni, 20% oltre 90) e torna quello di prima in metà
+del tempo della pausa, al massimo in 8 settimane. Ciò che si solleva in quel periodo non abbassa la stima degli altri esercizi (`rust` in `forecast.js`). Perché:
+
+- la forza resta per circa 4 settimane, poi cala, sempre di più ([metanalisi](https://www.researchgate.net/publication/235369521_Effect_of_training_cessation_on_muscular_performance_A_meta-analysis));
+- dopo 10 settimane di pausa bastano 5 settimane per tornare alla forza di prima ([Halonen 2024](https://pubmed.ncbi.nlm.nih.gov/39364857/));
+- sulle schede vere, dopo l'intervallo tra il 2024 e il 2025, alla fine della prima scheda i pesi erano già quelli di prima: -3% in media su 23 esercizi.
+
+Il 10 e il 20% sono prudenti, non misurati: nessuna scheda dice con quali pesi si è ripreso il primo giorno.
 
 ### Stima di oggi e calcolatore
 
@@ -163,6 +211,62 @@ Google per Chrome, vede un indirizzo e un blocco illeggibile. Le chiavi dell'app
 viene indicato. L'app resta senza rete: consegna il messaggio a `server/sender.mjs`, un processo a parte che ha la rete ma non vede
 né dati né foto, e inoltra al massimo 4 KB e solo ai servizi push dei browser.
 
+## App Android
+
+Per chiunque, senza login e senza server: https://gym.lkev.in/apk/palestra.apk. Parte vuota; schede, pesi e foto restano sul telefono. Android 8 o
+successivo, processori a 64 e 32 bit. È indipendente dal sito: i dati dell'uno non passano all'altra.
+
+- **Pagine** (`android/pages.mjs`): sono quelle del sito, mostrate in una WebView. Quattro moduli cambiano (`android/web/js/`: `api`, `push`, `install`, `account`):
+  al posto di chiamare il server, la pagina esegue `server/app.js` e `server/store.js` da sé. Una modifica a `public/` o `server/` vale quindi per
+  entrambi. La WebView non ha rete: ogni richiesta è servita dall'app (`Pages.java`), le altre non partono.
+- **Dati** (`Database.java`): SQLite dentro l'APK, la stessa versione su ogni Android. Ogni domanda attraversa il confine tra pagina e app, perciò
+  `database.js` ricorda le risposte finché non si scrive, e `store.js` legge una scheda intera con una domanda sola.
+- **Lettura delle foto** (`ocr/native/`): lo stesso metodo di `ocr/*.py`, riscritto in C++ perché sul telefono Python e i suoi pacchetti peserebbero 500 MB.
+  Usa la rete piccola per trovare il testo e pesi a 16 bit: 11 MB invece di 84. Gira in un processo isolato, senza rete né accesso ai file: se si
+  rompe, l'app continua. Chi cambia `ocr/hand.py` o `ocr/page.py` deve cambiare anche qui. In più, per i fogli di altri: legge anche il testo
+  scritto al computer (ogni foglio è letto con e senza ciò che è stato imparato dai trainer, e vale la lettura che spiega meglio le parole), trova il
+  verso del foglio dalle parole, capisce serie e ripetizioni in due colonne e gli anni di quattro cifre.
+- **Fotocamera** (`Camera.java`): con poca memoria Android può chiudere l'app mentre si scatta. La foto non si perde: alla riapertura diventa una scheda
+  da completare.
+- **Fine recupero** (`Rest.java`): una sveglia di Android, senza rete né server.
+- **Copie di sicurezza** (`Copies.java`, `CloudCopy.java`), tutte facoltative:
+  - in una cartella scelta, automatica: uscendo dall'app se qualcosa è cambiato, a metà allenamento solo se l'ultima ha più di 12 ore. Restano le ultime
+    due e l'ultima di ognuno degli ultimi tre giorni;
+  - nel backup Google del telefono: solo i dati, senza foto;
+  - a mano, con Esporta. Il file è lo stesso della cartella, `Palestra AAAA-MM-GG HH.MM.zip`: database e foto. Si riapre con Ripristina.
+
+  Nel passaggio da un telefono a un altro Android copia tutto da sé.
+
+### Aggiornamenti
+
+`node android/publish.mjs` pubblica una versione nuova nella cartella `PALESTRA_APK`, servita a tutti senza login. L'app guarda `versions.json` all'apertura, al
+massimo ogni 4 ore, e non manda altro.
+
+- Se sono cambiate solo le pagine, scarica circa 200 KB: attive dalla schermata successiva, senza domande. Se non partono, subito, dopo 30 secondi
+  o al terzo tentativo tornano quelle di prima, con i dati di prima.
+- Se è cambiata la parte in Java, il lettore o una libreria serve un APK nuovo: compare "Nuova versione" con "Scarica", che apre il browser. Finito lo
+  scaricamento si apre il file e Android lo installa sopra, con i dati al loro posto.
+
+**L'app non deve chiedere il permesso di installare app** (`REQUEST_INSTALL_PACKAGES`). Fino alla versione 2 si aggiornava da sola, e Play Protect la bloccava
+come "App dannosa": fuori dal Play Store un'app che ne scarica e installa altre somiglia a quelle che portano malware. `publish.mjs` rifiuta un APK che lo
+chiede. Se il blocco torna senza quel permesso resta il ricorso a Google: https://support.google.com/googleplay/android-developer/contact/protectappeals
+
+L'elenco è firmato con `updates.pem`, l'APK con `palestra.p12`: stanno fuori dal repo, in `PALESTRA_KEYS`, con la password. **Senza `palestra.p12` chi ha già
+l'app non può più aggiornarla**: va tenuta una copia altrove.
+
+### Costruirla
+
+```sh
+ocr/native/build.sh            # solo la prima volta, o se cambia il lettore: un quarto d'ora
+node android/publish.mjs       # pagine, e APK se serve; --app per rifarlo comunque
+node android/phone.mjs 8875 /tmp/telefono    # le pagine in un browser, con un telefono finto
+```
+
+Servono Java 21 e l'SDK di Android in `~/Android/Sdk` (`platforms;android-36`, `build-tools;36.0.0`). `android/` si apre anche con Android Studio.
+Il lettore si confronta con quello in Python costruendolo per il computer: `ocr/native/build.sh host`. Sulle stesse 243 righe scritte a mano: 239 esercizi
+e 233 notazioni, come `ocr.py` con la rete piccola (240 e 235 con quella grande), in 3-4 secondi a foto. Su fogli al computer solo prove con tre
+fogli finti, tutti giusti: mancano esempi veri.
+
 ## Sviluppo
 
 ```sh
@@ -178,7 +282,8 @@ In locale serve l'header `X-Auth-Request-Email` con un indirizzo autorizzato, ch
 Dopo una modifica, anche solo in `public/`, il server va riavviato. I file vengono letti all'avvio, così pagina
 e server sono sempre della stessa versione. La pagina li chiede sotto `/v/<versione>/`, un indirizzo nuovo a ogni modifica:
 un CDN davanti al sito può far tenere ai browser script e stili per 4 ore, qualunque cosa dica il server, e senza questo un aggiornamento
-arriverebbe al telefono in ritardo. Una pagina rimasta aperta si ricarica da sola al cambio di schermata.
+arriverebbe al telefono in ritardo. Una pagina rimasta aperta si ricarica da sola al cambio di schermata, dopo aver saputo della versione nuova:
+all'apertura, tornando sull'app o alla fine di un allenamento.
 
 ## Sicurezza e dati
 
@@ -186,5 +291,6 @@ arriverebbe al telefono in ritardo. Una pagina rimasta aperta si ricarica da sol
   origine.
 - Il servizio non ha rete (`PrivateNetwork`): foto e dati non possono uscire dal server. L'unica uscita è la notifica di fine recupero, cifrata e
   spedita da un processo che non li vede.
+- Sul dispositivo restano le ultime risposte viste e gli allenamenti da inviare, fino a "Esci". Le foto non vengono conservate per l'uso senza rete.
 - Dati in `~/.local/share/palestra`: `palestra.db`, `photos/` e `backup/`, con una copia del database al giorno (le ultime 14,
   poi una al mese per un anno). È sullo stesso disco: rimedia a un errore, non a un guasto.

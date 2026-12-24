@@ -1,10 +1,8 @@
 import { composePlan, isFront, namesOn } from './compose.js'
 import { parsePlan } from './parse.js'
-import { planName, sheetDay, UNDATED } from '../public/js/shared.js'
+import { dayOf, planName, sheetDay, UNDATED } from '../public/js/shared.js'
 
 // Photos are uploaded many at a time, front and back of several sheets: here they are put together.
-
-const day = (time) => new Date(time).toLocaleDateString('sv-SE')
 
 /** How much of two pages is the same, in the same order: 0 to 1. */
 function overlap(a, b) {
@@ -112,7 +110,7 @@ function clearest(copies) {
 export function draftPlan(pages, habits, today) {
   const { date, days, unread, text } = composePlan(sidesOf(pages.map(look)).map(clearest), habits)
   // Without a year it is the latest one before the photo was taken.
-  const startedOn = sheetDay(date, [day(Math.min(...pages.map((p) => p.at))), today].sort()[0])
+  const startedOn = sheetDay(date, [dayOf(Math.min(...pages.map((p) => p.at))), today].sort()[0])
   return { ...planOn(date, startedOn), days: days.length ? days : [{ name: 'Giorno A', items: [] }], unread, rawText: text }
 }
 

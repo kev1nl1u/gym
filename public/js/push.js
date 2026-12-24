@@ -7,6 +7,8 @@ const TAG = 'recupero' // the same as in sw.js
 
 const able = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 
+export const BLOCKED = 'Notifiche bloccate: consentile per questo sito nelle impostazioni del browser.'
+
 /** 'on', 'off', 'blocked' in the settings of the browser, or 'missing' where there are no notifications. */
 export function pushState() {
   if (!able()) return 'missing'

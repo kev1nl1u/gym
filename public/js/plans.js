@@ -1,10 +1,12 @@
 import {
-  html, useEffect, useState, api, Icon, ErrorNote, Loading, Dialog, Top, Field, Named, Reps, Kilos, Todo,
+  html, useEffect, useState, api, Icon, ErrorNote, Loading, Dialog, Top, Field, Named, Picture, Reps, Kilos, Todo,
   useLoad, useAction, useWakeLock, comeBack, day, doubts, hour, span, today, plain, plural, andThen,
 } from './ui.js'
 import { Editor, Photos, Viewer, photoUrl } from './editor.js'
 import { Exercises } from './exercises.js'
 import { Found } from './found.js'
+import { PauseDialog, pausedIn, PauseRow } from './pauses.js'
+import { reading } from './api.js'
 import { shrink, takenAt } from './photo.js'
 
 export function Plans({ state, refresh, path: [id, action, exercise, from] }) {
@@ -15,18 +17,27 @@ export function Plans({ state, refresh, path: [id, action, exercise, from] }) {
   return html`<${Sheets} state=${state} refresh=${refresh} />`
 }
 
+/** The first photo of a sheet, or a drawing of one. */
+function Thumb({ src }) {
+  const drawn = html`<span class="thumb"><${Icon} name="clipboard-text" /></span>`
+  return src ? html`<${Picture} src=${src} alt="" loading="lazy">${drawn}<//>` : drawn
+}
+
 /** All the sheets, or only the ones with the exercise looked for. */
 function Sheets({ state, refresh }) {
   const [before] = useState(() => comeBack('schede'))
   const [query, setQuery] = useState(before?.query ?? '')
-  const old = state.plans.filter((p) => !p.active)
+  const [pause, setPause] = useState(null) // the one to change, or 'new'
   const row = (p) => html`<li key=${p.id}><a href=${`#/schede/${p.id}`}>
-    ${p.photo ? html`<img src=${photoUrl(p.photo)} alt="" loading="lazy" />` : html`<span class="thumb"><${Icon} name="clipboard-text" /></span>`}
-    <span>${p.name}<small>${period(p)}${p.todo > 0 && html`, <span class="unsure">${plural(p.todo, 'giorno', 'giorni')} da definire</span>`}</small></span><${Icon} name="caret-right" /></a></li>`
+    <${Thumb} src=${p.photo && photoUrl(p.photo)} />
+    <span>${p.name}<small>${period(p, state.pauses)}${p.todo > 0 && html`, <span class="unsure">${plural(p.todo, 'giorno', 'giorni')} da definire</span>`}</small></span><${Icon} name="caret-right" /></a></li>`
+  // The latest first, every pause in its place.
+  const past = [...state.plans.filter((p) => !p.active), ...state.pauses].sort((a, b) => (a.startedOn < b.startedOn ? 1 : -1))
   const lists = html`<${Drafts} state=${state} refresh=${refresh} />
     ${!state.plans.length && !state.drafts.length && html`<p class="empty">Nessuna scheda. Dopo il caricamento: scheda in uso e storico con gli ultimi pesi.</p>`}
     ${state.plan && html`<section class="block"><h2>In uso</h2><ul class="rows">${state.plans.filter((p) => p.active).map(row)}</ul></section>`}
-    ${old.length > 0 && html`<section class="block"><h2>Storico</h2><ul class="rows">${old.map(row)}</ul></section>`}
+    ${state.plans.length > 0 && html`<section class="block"><div class="day-head"><h2>Storico</h2><button class="link" onClick=${() => setPause('new')}><${Icon} name="plus" />Aggiungi pausa</button></div>
+      <ul class="rows">${past.map((one) => ('name' in one ? row(one) : html`<${PauseRow} key=${`pausa-${one.id}`} pause=${one} onOpen=${setPause} />`))}</ul></section>`}
     <section class="block"><h2>Esercizi</h2><ul class="rows"><li><a href="#/schede/esercizi"><span class="thumb"><${Icon} name="barbell" /></span>
       <span>Elenco esercizi<small>Nomi standard e nomi associati</small></span><${Icon} name="caret-right" /></a></li></ul></section>`
   return html`<main class="page">
@@ -34,11 +45,16 @@ function Sheets({ state, refresh }) {
     ${state.plans.length > 0 && html`<${Field} label="Cerca esercizio o muscolo"><input type="search" value=${query} autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"
       onInput=${(e) => setQuery(e.target.value)} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} /><//>`}
     ${plain(query).length > 1 ? html`<${Found} state=${state} query=${query} before=${before} />` : lists}
+    ${pause && html`<${PauseDialog} pause=${pause === 'new' ? null : pause} state=${state} refresh=${refresh} onClose=${() => setPause(null)} />`}
   </main>`
 }
 
-/** "Da 7 settimane, 21 allenamenti" or "Dal 9 apr al 24 set, 40 allenamenti" */
-const period = (p) => [p.active ? `Da ${span(p.startedOn)}` : `Dal ${day(p.startedOn)} al ${day(p.endedOn ?? today())}`, p.workouts > 0 && plural(p.workouts, 'allenamento', 'allenamenti')].filter(Boolean).join(', ')
+/** "Da 7 settimane, 21 allenamenti" or "Dal 09/04/2026 al 13/07/2026, 3 settimane di pausa, 28 allenamenti" */
+function period(p, pauses) {
+  const end = p.endedOn ?? today()
+  const paused = pausedIn(pauses, p.startedOn, end)
+  return [p.active ? `Da ${span(p.startedOn)}` : `Dal ${day(p.startedOn)} al ${day(end)}`, paused && `${paused} di pausa`, p.workouts > 0 && plural(p.workouts, 'allenamento', 'allenamenti')].filter(Boolean).join(', ')
+}
 
 // --- One plan ------------------------------------------------------------------------
 /** found: the exercise it was opened for, shown at once. back: the screen it was opened from. */
@@ -61,7 +77,7 @@ function Plan({ id, edit, found, back, state, refresh }) {
       <a class="btn small" href=${`#/schede/${id}/modifica`}><${Icon} name="pencil-simple" />Modifica</a>
     </div>
     <${ErrorNote}>${action.error}<//>
-    <p class="summary">${period({ ...plan, workouts: state.plans.find((p) => p.id === plan.id)?.workouts })}</p>
+    <p class="summary">${period({ ...plan, workouts: state.plans.find((p) => p.id === plan.id)?.workouts }, state.pauses)}</p>
     <${Photos} photos=${plan.photos.map((id) => ({ id }))} onOpen=${setViewed} />
     ${plan.days.map((d) => html`<section class="block" key=${d.id}><div class="day-head"><h2>${d.name}</h2>
       ${(Boolean(plan.active) || d.todo) && html`<${Todo} on=${d.todo} disabled=${action.busy} onClick=${() => action.run(async () => { await api('PUT', `days/${d.id}`, { todo: !d.todo }); await refresh(); reload() })} />`}</div>
@@ -106,17 +122,15 @@ function useReading({ left }, refresh) {
   }, [reading])
 }
 
-const SECONDS = 10 // to read a photo
-
 /** How far the reading is. photos: [{ id, cropped }], `cropped` once it is over. */
 function Reading({ photos }) {
   const done = photos.filter((p) => p.cropped).length
-  const left = (photos.length - done) * SECONDS
+  const left = (photos.length - done) * reading.seconds()
   return html`<div class="reading" role="status">
     <p>Lettura delle foto: ${done} di ${photos.length}. Circa ${left < 90 ? `${left} secondi` : `${Math.round(left / 60)} minuti`}.</p>
     <progress max=${photos.length} value=${done} aria-label="Foto lette"></progress>
     <div class="photos">${photos.map((p) => html`<img key=${p.id} class=${p.cropped ? '' : 'waiting'} src=${photoUrl(p.id, p.cropped)} alt="" />`)}</div>
-    <p class="hint">Prosegue anche uscendo dall’app. Fronte e retro vengono abbinati automaticamente.</p></div>`
+    <p class="hint">${reading.hint}</p></div>`
 }
 
 /** Every sheet still to be completed, to go on with or to delete: nothing stays hidden on the server. */
@@ -130,7 +144,7 @@ export function Drafts({ state, refresh }) {
   return html`<section class="block"><h2>Da completare</h2>
     ${waiting.length > 0 && html`<${Reading} photos=${waiting.flatMap((d) => d.photos)} />`}
     <ul class="rows">${rows.map((d) => html`<li key=${d.id} class="split"><a href=${`#/schede/bozza/${d.id}`}>
-        ${d.photos.length ? html`<img src=${photoUrl(d.photos[0].id, d.photos[0].cropped)} alt="" loading="lazy" />` : html`<span class="thumb"><${Icon} name="clipboard-text" /></span>`}
+        <${Thumb} src=${d.photos.length > 0 && photoUrl(d.photos[0].id, d.photos[0].cropped)} />
         <span>${draftName(d)}<small>${draftStatus(d)}</small></span></a>
       <button class="square" aria-label=${`Elimina ${draftName(d)}`} onClick=${() => setRemoving(d)}><${Icon} name="trash" /></button></li>`)}</ul>
     ${removing && html`<${Dialog} title="Eliminare la bozza?" onClose=${() => setRemoving(null)}>

@@ -1,26 +1,18 @@
-import { execFile } from 'node:child_process'
-import { config } from './config.js'
 import { nameShapes, SET_SHAPES } from './lexicon.js'
 
 // Reading a photo keeps every CPU core busy for some seconds, so photos wait in line and the app asks
 // how far they are: a locked phone or a dropped connection does not lose the work.
 
 /**
- * What ocr/ocr.py found on a photo: { cut, ink, lines }, with names and notations in place of their numbers. `view`
- * of a line: where its picture is among the others, [top, width, height] as fractions and the shape of the whole.
+ * What was found on a photo: { cut, ink, lines }, with names and notations in place of their numbers. `view` of a line: where
+ * its picture is among the others, [top, width, height] as fractions and the shape of the whole.
+ * look(files, { names, sets }): { answer, stop() }, the answer is the JSON of ocr/ocr.py.
  */
-async function readPhoto({ photo, sheet, strips }, own, started) {
+async function readPhoto(files, own, look, started) {
   const names = nameShapes(own)
-  const words = JSON.stringify({ names: names.map((n) => [n.shape, n.cost]), sets: SET_SHAPES.map((s) => [s.shape, s.cost]) })
-  const out = await new Promise((done, fail) => {
-    // nice: the other services of this server come first.
-    const child = execFile('nice', ['-n', '10', config.python, '-I', config.ocrScript, photo, sheet, strips], { timeout: config.ocrTimeoutMs, maxBuffer: 4 * 1024 * 1024 },
-      (err, stdout) => (err ? fail(err) : done(stdout)))
-    child.stdin.on('error', () => {}) // it ended before reading them: the exit code says why
-    child.stdin.end(words)
-    started(child)
-  })
-  const { cut, ink, rows: [wide, high], lines } = JSON.parse(out)
+  const { answer, stop } = look(files, { names, sets: SET_SHAPES })
+  started(stop)
+  const { cut, ink, rows: [wide, high], lines } = JSON.parse(await answer)
   const share = (n) => Math.round(n * 1e5) / 1e5
   const line = (l) => ({
     ...l,
@@ -39,13 +31,13 @@ async function readPhoto({ photo, sheet, strips }, own, started) {
 }
 
 /**
- * The line of the photos to read. files(id): the paths of the photo and of the pictures made from it,
+ * The line of the photos to read. look: see readPhoto. files(id): the paths of the photo and of the pictures made from it,
  * { photo, sheet, strips }; own(): the names on the owner's sheets; done(id, page, files) and failed(id):
  * how it ended; idle(): nothing left to read.
  */
-export function createReader({ files, own, done, failed, idle }) {
+export function createReader({ look, files, own, done, failed, idle }) {
   const waiting = []
-  let now = null // { id, child }
+  let now = null // { id, stop }
 
   // What is done with a page never stops the ones after it.
   const safely = (step) => { try { step() } catch (err) { console.error(err) } }
@@ -53,10 +45,10 @@ export function createReader({ files, own, done, failed, idle }) {
   async function next() {
     if (now) return
     if (!waiting.length) return safely(idle)
-    const job = now = { id: waiting.shift(), child: null }
+    const job = now = { id: waiting.shift(), stop: null }
     try {
       const paths = files(job.id)
-      const page = await readPhoto(paths, own(), (child) => { job.child = child })
+      const page = await readPhoto(paths, own(), look, (stop) => { job.stop = stop })
       if (now === job) done(job.id, page, paths)
     } catch (err) {
       if (now === job) {
@@ -80,7 +72,7 @@ export function createReader({ files, own, done, failed, idle }) {
     stop(id) {
       if (waiting.includes(id)) waiting.splice(waiting.indexOf(id), 1)
       if (now?.id !== id) return
-      now.child?.kill()
+      now.stop?.()
       now = null
       next()
     },

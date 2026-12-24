@@ -32,6 +32,12 @@ export function text(value, label, max, { required = false } = {}) {
   return s
 }
 
+/** A moment as a device says it, or null when it makes no sense. */
+export function moment(value) {
+  const time = Date.parse(value ?? '')
+  return time > Date.UTC(2000, 0) && time < Date.now() + 86_400_000 ? new Date(time).toISOString() : null
+}
+
 /** A number within [min, max]; empty values become null unless required. */
 export function number(value, label, min, max, { required = false, int = false } = {}) {
   if (value === null || value === undefined || value === '') {

@@ -93,6 +93,21 @@ function abs(text) {
   return { which: /[^A-Z]([A-D])\W*$/.exec(text)?.[1] ?? /^\W*ADDOM.([A-D])\W*$/.exec(text)?.[1] ?? '' }
 }
 
+const DAYS = ['GIORNO', 'SEDUTA', 'SESSIONE', 'ALLENAMENTO', 'WORKOUT', 'DAY']
+const WEEK = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica']
+
+/** The name of the day in a title such as "GIORNO B", "DAY 2" or "LUNEDI", or null. Sheets typed on a computer have them. */
+function dayTitle({ text, setsFit }) {
+  if (setsFit !== null && setsFit < 0.6 && /\dX\d/.test(text)) return null
+  const written = text.replace(/[^A-Z0-9]/g, '')
+  const starts = (word) => (word.length < 4 ? written.startsWith(word) : similarity(written.slice(0, word.length).toLowerCase(), word.toLowerCase()) > 0.6)
+  const week = WEEK.find((d) => starts(d.normalize('NFD').replace(/[^A-Za-z]/g, '').toUpperCase()))
+  if (week && written.length < week.length + 3) return week
+  const word = DAYS.find(starts)
+  const which = word && /^([A-H1-7])(?![0-9])/.exec(written.slice(word.length))?.[1]
+  return which ? `Giorno ${which}` : null
+}
+
 /**
  * How sure it is that a line is an exercise of the list: 2, 1 when it has to be confirmed, or 0. Its
  * name has to explain most of what is written there, and to be read better when it is short: three
@@ -122,12 +137,14 @@ export const namesOn = (page) => page.lines.filter((l) => !l.date && recognise(l
 export function composePlan(pages, habits) {
   const ordered = [...pages].sort((a, b) => isFront(b) - isFront(a))
   // Above the first exercise of a front there are the date and the name of the owner.
-  const starts = ordered.map((page) => (isFront(page) ? Math.max(0, page.lines.findIndex((l) => abs(l.text) || recognise(l) === 2)) : 0))
+  const starts = ordered.map((page) => (isFront(page) ? Math.max(0, page.lines.findIndex((l) => abs(l.text) || dayTitle(l) || recognise(l) === 2)) : 0))
   const date = ordered.flatMap((page, n) => page.lines.slice(0, starts[n])).find((l) => l.date)?.date
   const lines = ordered.flatMap((page, n) => page.lines.slice(starts[n]).map((l, i) => ({ ...l, photo: page.photo, page: n, first: i === 0 })))
 
   const exercises = []
   for (const line of lines) {
+    line.day = dayTitle(line)
+    if (line.day) continue
     // Before the first exercise of its day, or alone; but "ADDOME AL CAVO 4x30" is an exercise.
     const before = abs(line.head)
     line.title = before ?? (line.setsFit === null || recognise(line) < 2 ? abs(line.text) : null)
@@ -181,7 +198,7 @@ export function composePlan(pages, habits) {
     pairUp(d.items)
     for (const item of d.items) item.check = item.unknown || item.checkSets || item.guesses.length > 0
   }
-  const unread = lines.filter((l) => !l.item && !l.title && !l.used && letters(l.text) > 2).map((l) => ({ text: l.text, strip: stripOf(l.photo, l) }))
+  const unread = lines.filter((l) => !l.item && !l.title && !l.day && !l.used && letters(l.text) > 2).map((l) => ({ text: l.text, strip: stripOf(l.photo, l) }))
   return {
     date: date ? { day: date[0], month: date[1], year: date[2] } : null,
     days: nameUntitled(days), unread,
@@ -216,7 +233,7 @@ function turns(item, round) {
   delete item.pair
 }
 
-/** Days: from "A:" and "Addome B", from a line drawn across the sheet, or from the turn of the page. */
+/** Days: from their titles, from "A:" and "Addome B", from a line drawn across the sheet, or from the turn of the page. */
 function splitDays(lines) {
   const days = []
   let day = null
@@ -240,14 +257,16 @@ function splitDays(lines) {
     if (letter && (out || /[).:]/.test(line.head)) && letter >= next()) return letter
     return out && count(line.head) > 0 && !/^\W*\d\W*$/.test(line.head) ? next() : /^\W*[)}:]/.test(line.head) && out ? next() : null
   }
-  const explicit = lines.some((l) => l.item && /^\W*[A-C][I1L]?\W*$/.test(l.head) && l.ends[0] < edge.get(l.page) - 0.018)
+  const titled = lines.some((l) => l.day)
+  const explicit = !titled && lines.some((l) => l.item && /^\W*[A-C][I1L]?\W*$/.test(l.head) && l.ends[0] < edge.get(l.page) - 0.018)
   for (const line of lines) {
     const letter = explicit && mark(line)
-    if (line.title) open(line.title.which ? `Addome ${line.title.which}` : days.some((d) => d.name === 'Addome A') ? 'Addome B' : 'Addome')
+    if (line.day) open(line.day)
+    else if (line.title) open(line.title.which ? `Addome ${line.title.which}` : days.some((d) => d.name === 'Addome A') ? 'Addome B' : 'Addome')
     else if (letter) open(`Giorno ${letter}`)
-    else if (!explicit && day && !day.untitled && /^Giorno/.test(day.name) && (line.rule || (line.first && line.page && lettered() === 2))) open(`Giorno ${next()}`)
+    else if (!titled && !explicit && day && !day.untitled && /^Giorno/.test(day.name) && (line.rule || (line.first && line.page && lettered() === 2))) open(`Giorno ${next()}`)
     if (!line.item) continue
-    if (!day) open('Giorno A', explicit)
+    if (!day) open('Giorno A', explicit || titled)
     day.items.push(line.item)
   }
   return days

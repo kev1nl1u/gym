@@ -1,12 +1,12 @@
 import { exactMuscle } from './catalog.js'
-import { bar, total } from './suggest.js'
+import { bar, lostIn, total } from './suggest.js'
 import { goal, plates, share, stepFor } from '../public/js/shared.js'
 
 // How strong the owner is today on every exercise, and the weight it takes for some sets and repetitions. No AI:
 //   1. every weight becomes a strength: Epley formula, plus what the technique costs;
 //   2. the form of each period, of the whole and of each muscle, comes from the exercises it shares with the others;
 //   3. the strength of today is an average of the past ones, moved to the form of today: recent ones count more;
-//   4. from that, the weight for the repetitions asked, rounded to one that exists.
+//   4. from that, the weight for the repetitions asked, rounded to one that exists. Lighter after a pause, for some weeks.
 // So an exercise left for months follows the ones done since then for the same muscle. The numbers below come from
 // studies and were measured on the owner's sheets (2022-2026), guessing each one from those before it: see the README.
 
@@ -16,6 +16,7 @@ const PYRAMID = 1.5 // the lighter sets of a pyramid are lighter than the formul
 const CAREFUL = 0.15 // taken off an exercise never done
 const REACH = 0.15 // never further than this from the last time
 const KEPT = 28 // days without an exercise that leave its strength as it was
+const BACK = 56 // days to be as strong as before a pause, or half of it when it was shorter
 // How much lighter the weight is for the same repetitions, and the repetitions when the sheet does not say them.
 const COST = { drop: 0.1, scalare: 0.2, es: 0.25, isomix: 0.25 }
 const UNSAID = { scalare: 6 }
@@ -46,6 +47,13 @@ const heaviest = (row) => loads(row).reduce((a, b) => (b.kg > a.kg ? b : a))
 export function strengthOf(row) {
   const all = loads(row)
   return all.length ? Math.max(...all.map(({ kg, hard }) => Math.log(total(row.exercise, kg, row.perSide)) + hard)) + cost(row.item) : null
+}
+
+/** What a pause still takes off the strength at a moment, as ln. It is over by then, or it does not count. */
+function rust({ startedOn, endedOn }, time) {
+  const days = (Date.parse(endedOn) - Date.parse(startedOn)) / DAY
+  const since = (time - Date.parse(endedOn)) / DAY
+  return since < 0 ? 0 : -Math.log(1 - lostIn(days)) * Math.max(0, 1 - since / Math.min(BACK, days / 2))
 }
 
 /** Weighted average that a weight noted wrong hardly moves. list: [{ value, weight }] */
@@ -107,12 +115,18 @@ function formOf(known, periods) {
  *   period: number of the sheet, in order of time; own: done on the very sheet the weights are for; item: how it was
  *   asked, with `turn` when alternated with another one.
  * day: when the sheet is from, if it is an old one; otherwise it comes after all the rows.
+ * pauses: [{ startedOn, endedOn }]. In here every strength is the one without them: what they take off is put back at once, and taken
+ * off again from what comes out.
  * A target is a plan item with its `exercise` and `perSide`.
  */
-export function createForecast(rows, day = null) {
+export function createForecast(rows, day = null, pauses = []) {
+  /** since: of the pauses that were not over on that day. */
+  const missing = (time, since = '') => Math.max(0, ...pauses.filter((p) => p.endedOn > since).map((p) => rust(p, time)))
+  const gone = missing(day ? Date.parse(day) : Date.now())
   const known = rows.flatMap((r) => {
     const strength = strengthOf(r)
-    return strength === null ? [] : { ...r, at: Date.parse(r.date), hard: heaviest(r).hard, strength }
+    const at = Date.parse(r.date)
+    return strength === null ? [] : { ...r, at, hard: heaviest(r).hard, strength: strength + missing(at) }
   })
   const periods = [...new Set(known.map((r) => r.period))].sort((a, b) => a - b)
   const form = formOf(known, periods)
@@ -165,12 +179,14 @@ export function createForecast(rows, day = null) {
       return close ? { name: other.name, close, value: strength(past) - Math.log(other.ratio), weight: close * alike * recent(past.at(-1)) } : []
     })
     if (!exercise.ratio || !near.length) return null
-    return { best: steady(near, 0.2) + Math.log(exercise.ratio) - CAREFUL, names: near.filter((n) => n.close > 1).sort((a, b) => b.weight - a.weight).slice(0, 2).map((n) => n.name) }
+    return { best: steady(near, 0.2) + Math.log(exercise.ratio) - CAREFUL - gone, names: near.filter((n) => n.close > 1).sort((a, b) => b.weight - a.weight).slice(0, 2).map((n) => n.name) }
   }
 
   return {
     step,
     weights,
+    /** ln of what is missing today because of a pause; since: of one that came after that day. */
+    gone: (since) => (since ? missing(Date.now(), since) : gone),
     /** Whether the exercise was noted by side the last time, or ever. */
     side: (exerciseId) => Boolean(byExercise.get(exerciseId)?.at(-1).perSide),
     bySide: (exerciseId) => Boolean(byExercise.get(exerciseId)?.some((r) => r.perSide)),
@@ -178,7 +194,7 @@ export function createForecast(rows, day = null) {
     /** ln of the total weight expected in the heaviest set of an entry like the rows, or null. */
     expected(entry) {
       const past = byExercise.get(entry.exercise.id)
-      return past ? strength(past) - heaviest(entry).hard - cost(entry.item) : null
+      return past ? strength(past) - heaviest(entry).hard - cost(entry.item) - gone : null
     },
 
     /** For an exercise already done: { weights, best, last }, or null. best: ln of its strength today; last: the row of the last time. */
@@ -188,7 +204,7 @@ export function createForecast(rows, day = null) {
       const hard = effort(target.scheme?.length ? Math.min(...target.scheme) : asked(target))
       // Twice on the same sheet, heavy and light: the one with the closest repetitions.
       const last = past.filter((r) => r.period === past.at(-1).period).reduce((a, b) => (Math.abs(b.hard - hard) < Math.abs(a.hard - hard) ? b : a))
-      const best = likely(past, today, last)
+      const best = likely(past, today, last) - gone
       return { weights: weights(target, best), best, last }
     },
 
@@ -209,11 +225,12 @@ export function createForecast(rows, day = null) {
       if (!past) return null
       const last = latest(past)
       const later = kept(last) ? [] : known.filter((r) => r.period > last.period)
+      const points = [...Map.groupBy(later, (r) => r.period)].map(([p, rows]) => ({ date: rows.map((r) => r.date).sort().at(-1), strength: likely(past, p, last) }))
       return {
-        best: likely(past, today, last),
+        best: likely(past, today, last) - gone,
         last,
         others: new Set(later.filter((r) => r.exercise.muscle === last.exercise.muscle).map((r) => r.exercise.id)).size,
-        points: [...Map.groupBy(later, (r) => r.period)].map(([p, rows]) => ({ date: rows.map((r) => r.date).sort().at(-1), strength: likely(past, p, last) })),
+        points: points.map((p, n) => ({ ...p, strength: p.strength - (n === points.length - 1 ? gone : missing(Date.parse(p.date))) })),
       }
     },
   }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { parsePlan } from '../server/parse.js'
 import { rankExercises } from '../server/names.js'
 import { SET_SHAPES } from '../server/lexicon.js'
-import { sameName, sheetDay, target, twoNumbers } from '../public/js/shared.js'
+import { plain, sameName, sheetDay, target, twoNumbers } from '../public/js/shared.js'
 import { readNotation } from '../public/js/notation.js'
 import { CATALOG } from '../server/catalog.js'
 
@@ -116,6 +116,19 @@ test('names as the trainer writes them, with the standard exercise behind', () =
     // Typing mistakes: the exercise is found anyway.
     ['HACH SQUAT 4x8', 'Hach squat', 'Hack squat'],
     ['LEG CORL SEDUTO 3x8', 'Leg corl seduto', 'Leg curl seduto'],
+    // One letter away, or one word more: another exercise.
+    ['TRIC CORDA CAVO 4x6', 'Tric corda cavo', 'Push down'],
+    ['BIC CORDA CAVO 3x6', 'Bic corda cavo', 'Curl corda cavo'],
+    ['BIC. CONC CAVO 4x10', 'Bic. conc cavo', 'Curl concentrato al cavo'],
+    ['BIC. CONC CAVO DIETRO 3x8', 'Bic. conc cavo dietro', 'Curl cavo dietro'],
+    ['TRAZ SB 3x8', 'Traz sb', 'Trazioni'],
+    ['TRAZ SB PR INV 3x8', 'Traz sb pr inv', 'Trazioni presa inversa'],
+    ['TRAZY BAR FR. 3x10', 'Trazy bar fr', 'Lat machine'],
+    ['PARALL 2x ESAUR', 'Parall', 'Dip'],
+    ['TRIC PARALL 3x6', 'Tric parall', 'Dip tricipiti'],
+    ['STACCO G. TESE 3x12', 'Stacco g. tese', 'Stacco gambe tese'],
+    ['REM. BIL PR. INV. 3x8', 'Rem. bil pr. inv', 'Rematore bilanciere presa inversa'],
+    ['BELT SQ. 3x6', 'Belt sq', 'Belt squat'],
   ]) assert.deepEqual(names(line), [label, name], line)
   // A name means what it meant on the owner's sheets.
   assert.equal(parsePlan('Pull down 10-8-8-6', [{ name: 'Row machine', label: 'Pull down' }]).days[0].items[0].name, 'Row machine')
@@ -126,8 +139,13 @@ test('two names are shown only when the second one adds something', () => {
     ['Stacchi rumeni', 'Stacco rumeno'], ['Leg extention', 'Leg extension'], ['Pushdown', 'Push down'], ['Mountain climb', 'Mountain climber']]) assert.ok(sameName(a, b), `${a} = ${b}`)
   for (const [a, b] of [['Pull down', 'Lat machine'], ['Lat machine fr', 'Lat machine'], ['French press EZ', 'French press'], ['Leg press 45', 'Leg press'],
     ['Tirate al petto', 'Tirate al mento'], ['Back squat', 'Hack squat'], ['Curl bilanciere', 'Curl bilanciere EZ'], ['Push up', 'Pull up'], ['Panca M.P.', 'Panca multipower']]) assert.ok(!sameName(a, b), `${a} / ${b}`)
-  // Never two different exercises of the list.
+  // Never two different exercises of the list, nor one way of writing two of them.
   for (const [n, a] of CATALOG.entries()) for (const b of CATALOG.slice(n + 1)) assert.ok(!sameName(a.name, b.name), `${a.name} / ${b.name}`)
+  const ways = new Map()
+  for (const { name, aliases } of CATALOG) for (const way of [name, ...aliases].map(plain)) {
+    assert.ok(way && (ways.get(way) ?? name) === name, `“${way}”: ${ways.get(way)} / ${name}`)
+    ways.set(way, name)
+  }
   // Suggested names use the standard spelling, not a misspelled one.
   assert.equal(rankExercises('PLANCK')[0].label, 'Plank')
   // Read well but matched to the wrong exercise: choosing another one keeps what the trainer wrote.

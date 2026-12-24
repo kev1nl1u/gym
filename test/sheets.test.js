@@ -50,6 +50,24 @@ test('a sheet from its two photos, whatever comes first', () => {
   assert.deepEqual(plan.unread, [])
 })
 
+test('sheets typed on a computer: days with a title, sets and repetitions in two columns', () => {
+  const days = (titles) => composePlan([page([...header([12, 11, 2026]), other(titles[0]), row('', 'PANCA PIANA', '4x8'), row('', 'CROCI MANUBRI', '3x12'), other(titles[1]), row('', 'SQUAT', '4x8'), other(titles[2]), row('', 'PULLEY', '3x12')])], habits)
+  for (const [titles, names] of [
+    [['GIORNO A', 'GIORMO B', 'GIORNOC'], ['Giorno A', 'Giorno B', 'Giorno C']],
+    [['DAY 1', 'DAY 2', 'DAY 3'], ['Giorno 1', 'Giorno 2', 'Giorno 3']],
+    [['LUNEDI', 'MERCOLEDI', 'VENERDI'], ['Lunedì', 'Mercoledì', 'Venerdì']],
+    [['ALLENAMENTO A', 'ALLENAMENTO B PETTO', 'ADDOME'], ['Giorno A', 'Giorno B', 'Addome']],
+  ]) {
+    const plan = days(titles)
+    assert.deepEqual([plan.days.map((d) => d.name), plan.days.map((d) => d.items.length), plan.unread], [names, [2, 1, 1], []])
+  }
+  // The title of the sheet is not a day, and neither is an exercise that begins like one.
+  assert.deepEqual(composePlan([page([...header(null), other('SCHEDA ALLENAMENTO'), row('', 'PANCA PIANA', '4x8')])], habits).days.map((d) => d.name), ['Giorno A'])
+  const shapes = new Map(SET_SHAPES.map((s) => [s.shape, s]))
+  assert.deepEqual([shapes.get('4 8').notation, shapes.get('3 10-12').notation], ['4x8', '3x10-12'])
+  assert.ok(shapes.get('4 8').cost > shapes.get('4X8').cost + 1)
+})
+
 test('doubts are settled by the exercises around, or said', () => {
   const biceps = [row('', 'BIC ASTA CAVO', '4x8'), row('', 'PANCA SCOTT', '4x8', { doubt: ['Panca', 'Panca piana'] }), row('', 'BIC 2 MAN', '3x10')]
   const chest = [row('', 'CHEST PRESS', '4x8'), row('', 'PANCA', '4x8', { doubt: ['Panca Scott', 'Curl panca Scott'] }), row('', 'LOW CHEST', '3x10')]

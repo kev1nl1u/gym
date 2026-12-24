@@ -37,7 +37,10 @@ export function exifTime(buffer) {
 
 /** When a photo was taken: what is written in it, otherwise the date of the file. */
 export async function takenAt(file) {
-  const time = exifTime(await file.slice(0, 256 * 1024).arrayBuffer())
+  let start
+  // A photo that is only on the cloud, or was deleted since it was chosen.
+  try { start = await file.slice(0, 256 * 1024).arrayBuffer() } catch { throw new Error('File non leggibile. Sceglilo di nuovo.') }
+  const time = exifTime(start)
   return (time ?? new Date(file.lastModified || Date.now())).toISOString()
 }
 

@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { CATALOG, groupOf } from './catalog.js'
 
 // plan_items.scheme: JSON array of repetitions, one per set, when they differ (8-6-4-8).
@@ -26,6 +23,11 @@ import { CATALOG, groupOf } from './catalog.js'
 // something to cut, and strips: its rows one under the other.
 // photos.taken_at: when the picture was taken, if the file says it.
 // workout_days: a workout can join a day and an abs block of the plan.
+// workouts.uid, sets.uid: made by the device they are recorded on, that can send them more than once (saveWorkout in server/store.js).
+// workouts.finished_at: when its last set was done; null while it is going on.
+// workout_items: the exercises of a workout as they were put in order, when it is not the one of its days any more; added: not on the
+// sheet, with the sets and repetitions wanted.
+// pauses: times without training, from the day it stopped to the one it began again.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS exercises (
   id INTEGER PRIMARY KEY,
@@ -108,8 +110,10 @@ CREATE TABLE IF NOT EXISTS workouts (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
   started_at TEXT NOT NULL,
-  finished_at TEXT
+  finished_at TEXT,
+  uid TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS workouts_uid ON workouts(uid);
 CREATE TABLE IF NOT EXISTS workout_days (
   workout_id INTEGER NOT NULL REFERENCES workouts(id) ON DELETE CASCADE,
   day_id INTEGER NOT NULL REFERENCES plan_days(id) ON DELETE CASCADE,
@@ -129,6 +133,23 @@ CREATE TABLE IF NOT EXISTS sets (
 );
 CREATE INDEX IF NOT EXISTS sets_exercise ON sets(exercise_id, workout_id);
 CREATE INDEX IF NOT EXISTS sets_workout ON sets(workout_id);
+CREATE TABLE IF NOT EXISTS workout_items (
+  id INTEGER PRIMARY KEY,
+  workout_id INTEGER NOT NULL REFERENCES workouts(id) ON DELETE CASCADE,
+  pos INTEGER NOT NULL,
+  exercise_id INTEGER NOT NULL REFERENCES exercises(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  added INTEGER NOT NULL DEFAULT 0,
+  sets INTEGER,
+  reps INTEGER,
+  timed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS workout_items_workout ON workout_items(workout_id);
+CREATE TABLE IF NOT EXISTS pauses (
+  id INTEGER PRIMARY KEY,
+  started_on TEXT NOT NULL,
+  ended_on TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS body (
   date TEXT PRIMARY KEY,
   kg REAL NOT NULL
@@ -178,11 +199,13 @@ const MIGRATIONS = [
    UPDATE photos SET rows = NULL WHERE draft_id IS NOT NULL;`,
   `ALTER TABLE plan_days ADD COLUMN todo INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE plan_items ADD COLUMN doubt TEXT;`,
+  // Until now a workout ended when somebody said so, even the day after.
+  `ALTER TABLE workouts ADD COLUMN uid TEXT;
+   UPDATE workouts SET finished_at = max(started_at, COALESCE((SELECT max(created_at) FROM sets WHERE workout_id = workouts.id), finished_at)) WHERE finished_at IS NOT NULL;`,
 ]
 
-export function openDb(dataDir) {
-  if (dataDir !== ':memory:') fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-  const db = new DatabaseSync(dataDir === ':memory:' ? dataDir : path.join(dataDir, 'palestra.db'))
+/** A database just opened, new or of an older version, made ready for store.js. It is used as node:sqlite does: exec, prepare. */
+export function setUp(db) {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;')
   const existing = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'exercises'").get()
   const { user_version: version } = db.prepare('PRAGMA user_version').get()
@@ -194,6 +217,8 @@ export function openDb(dataDir) {
   }
   db.exec(SCHEMA)
   if (!existing) db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
+  // Workouts of the versions before, also when one of those was used again for a while.
+  if (db.prepare('SELECT 1 FROM workouts WHERE uid IS NULL').get()) db.exec('UPDATE workouts SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL')
   // One already there, also renamed or with another muscle, stays as the owner left it; its ratio is the one of the catalogue.
   const known = db.prepare('SELECT 1 FROM exercises WHERE base = ?')
   const adopt = db.prepare('UPDATE exercises SET base = ?, pattern = ?, ratio = ? WHERE name = ?')

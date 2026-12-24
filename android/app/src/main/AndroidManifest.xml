@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- For the updates (Updates.java): nothing else goes through the network. Never the permission to install apps: Play Protect blocks as harmful an app from outside the Play Store that has it. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- For the end of the rest (Rest.java). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <queries>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+    </queries>
+
+    <!-- What is copied by Android is chosen in CloudCopy.java. Without rules here: on a new phone they refuse what is in a folder not there yet. -->
+    <application
+        android:name=".App"
+        android:allowBackup="true"
+        android:backupAgent=".CloudCopy"
+        android:fullBackupOnly="true"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/icon"
+        android:label="@string/app"
+        android:supportsRtl="false"
+        android:theme="@style/App"
+        android:usesCleartextTraffic="false"
+        tools:ignore="DataExtractionRules">
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The photos are read in a process of their own, without network, files or permissions: if it breaks, the app goes on. -->
+        <service android:name=".ReaderService" android:exported="false" android:isolatedProcess="true" android:process=":reader" />
+        <service android:name=".CopyJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".Rest" android:exported="false" />
+        <provider android:name=".Camera" android:authorities="${applicationId}.camera" android:exported="false" android:grantUriPermissions="true" />
+    </application>
+</manifest>

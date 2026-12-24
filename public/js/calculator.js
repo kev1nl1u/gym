@@ -1,5 +1,4 @@
-import { html, useEffect, useState, api, Icon, ErrorNote, Loading, Field, NumberInput, useLoad, day, num, plural, stepFor } from './ui.js'
-import { plates, share } from './shared.js'
+import { html, useEffect, useState, api, Icon, ErrorNote, Loading, Field, Stepper, useLoad, day, num, plural, weightFor } from './ui.js'
 import { ExerciseSearch } from './exercises.js'
 
 // The weight to use today on any exercise, for the sets and repetitions wanted. The strengths come from server/forecast.js.
@@ -16,12 +15,6 @@ export function judged({ others, names }, muscle) {
   return `dai progressi degli altri esercizi${others ? `, ${others} di ${muscle}` : ''}`
 }
 
-/** One number with its two buttons, and to type over. */
-const Stepper = ({ label, one, value, most, onChange }) => html`<div class="stepper" role="group" aria-label=${label}><span>${label}</span>
-  <button type="button" class="btn" aria-label=${`Togli una ${one}`} disabled=${value <= 1} onClick=${() => onChange(value - 1)}><${Icon} name="minus" /></button>
-  <${NumberInput} whole aria-label=${label} maxlength="2" value=${value} onChange=${(n) => onChange(n && Math.min(n, most))} />
-  <button type="button" class="btn" aria-label=${`Aggiungi una ${one}`} disabled=${value >= most} onClick=${() => onChange(value + 1)}><${Icon} name="plus" /></button></div>`
-
 export function Calculator({ state }) {
   const { data, error, reload } = useLoad(() => api('GET', 'strengths'), [])
   const [id, setId] = useState(() => Number(sessionStorage.getItem('exercise')) || state.trained[0])
@@ -29,15 +22,14 @@ export function Calculator({ state }) {
   const [searching, setSearching] = useState(false)
   useEffect(() => { if (sets && reps) sessionStorage.setItem('work', JSON.stringify([sets, reps])) }, [sets, reps])
 
-  if (error) return html`<${ErrorNote} retry=${reload}>${error}<//>`
-  if (!data) return html`<${Loading} />`
+  if (!data) return error ? html`<${ErrorNote} retry=${reload}>${error}<//>` : html`<${Loading} />`
   const known = new Map(state.exercises.map((e) => [e.id, e]))
   const list = data.filter((s) => known.has(s.id)).map((s) => ({ ...s, ...known.get(s.id) }))
   const chosen = list.find((s) => s.id === id) ?? list.find((s) => s.last)
   if (!chosen) return html`<p class="empty">Nessun dato disponibile. Servono i pesi di almeno una scheda o di un allenamento.</p>`
 
   const ready = sets > 0 && reps > 0
-  const weigh = (s, r = reps) => plates(s.kg * share(r, sets), { ...s, step: (kg) => Math.min(stepFor(s.equipment, kg), s.step ?? Infinity) })
+  const weigh = (s, r = reps) => weightFor(s, s.equipment, sets, r)
   const isGuess = (s) => !s.last || s.others !== null
   const kg = ready ? weigh(chosen) : null
   // The same weight in the other words: what is on the bar, or how much it is on the whole.
@@ -56,8 +48,8 @@ export function Calculator({ state }) {
     ${searching && html`<${ExerciseSearch} title="Esercizio" state=${state} only=${list.map((s) => s.id)} create=${false} none="Nessun risultato. Gli esercizi a corpo libero non hanno un peso." onClose=${() => setSearching(false)}
       onPick=${({ exercise }) => { setSearching(false); choose(exercise.id) }} />`}
     <div class="filters"><${Field} label="Esercizio"><button type="button" class="pick" onClick=${() => setSearching(true)}>${chosen.name}</button><//>
-      <div class="pair"><${Stepper} label="Serie" one="serie" value=${sets} most=${10} onChange=${(n) => setWork([n, reps])} />
-        <${Stepper} label="Ripetizioni" one="ripetizione" value=${reps} most=${30} onChange=${(n) => setWork([sets, n])} /></div></div>
+      <div class="pair"><${Stepper} label="Serie" names=${['Togli una serie', 'Aggiungi una serie']} whole maxlength="2" least=${1} most=${10} value=${sets} onChange=${(n) => setWork([n, reps])} />
+        <${Stepper} label="Ripetizioni" names=${['Togli una ripetizione', 'Aggiungi una ripetizione']} whole maxlength="2" least=${1} most=${30} value=${reps} onChange=${(n) => setWork([sets, n])} /></div></div>
     <section class="result" aria-live="polite">
       <p class=${`huge ${isGuess(chosen) ? 'unsure' : ''}`}>${ready ? num(kg) : '-'}<i>${chosen.perSide ? 'kg/lato' : 'kg'}</i></p>
       ${other && html`<p>${other}</p>`}

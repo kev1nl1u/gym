@@ -1,0 +1,51 @@
+plugins { id 'com.android.application' version '9.5.3' }
+
+// The pages, the native library and the networks are prepared by ../publish.mjs and ../../ocr/native/build.sh; the first also says the version.
+def number = (providers.gradleProperty('number').getOrElse('1')) as int
+def updates = providers.gradleProperty('updates').getOrElse('https://gym.lkev.in/apk/') // where the phones look for a new one
+def keys = providers.environmentVariable('PALESTRA_KEYS').orNull // folder of the key every version is signed with
+
+android {
+    namespace = 'in.lkev.palestra'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'in.lkev.palestra'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = number
+        versionName = '1.0'
+        ndk { abiFilters += ['arm64-v8a', 'armeabi-v7a'] }
+        buildConfigField 'String', 'UPDATES', "\"$updates\""
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (keys) release {
+            storeFile = file("$keys/palestra.p12")
+            storePassword = file("$keys/password").text.trim()
+            keyAlias = 'palestra'
+            keyPassword = storePassword
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'keep.pro'
+            if (keys) signingConfig = signingConfigs.release
+        }
+    }
+    packaging {
+        jniLibs { useLegacyPackaging = true } // compressed: the file to download is much smaller
+        resources { excludes += ['META-INF/**', 'kotlin/**', 'DebugProbesKt.bin'] }
+    }
+    androidResources { localeFilters += ['it'] }
+    lint { checkReleaseBuilds = false }
+}
+
+dependencies {
+    implementation 'androidx.sqlite:sqlite-bundled:2.7.1'
+}

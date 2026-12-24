@@ -1,11 +1,11 @@
 import {
-  html, useEffect, useLayoutEffect, useRef, useState, api, Icon, ErrorNote, Dialog, NumberInput, DateInput, Top, Field, KindFields, Reps, Todo,
+  html, useEffect, useLayoutEffect, useRef, useState, api, Icon, ErrorNote, Dialog, NumberInput, DateInput, Top, Field, KindFields, Picture, Reps, Todo,
   useAction, doubts, planName, plural, target, twoNumbers, num, Choice, UNDATED, drops, lighter, moveItem,
 } from './ui.js'
 import { ExerciseSearch, exactExercise } from './exercises.js'
 import { readNotation } from './notation.js'
 import { shrink, takenAt } from './photo.js'
-import { dragRow } from './drag.js'
+import { Grip } from './drag.js'
 
 // Checking a sheet: what was read, the row of the photo it comes from and the weights to copy from it.
 
@@ -278,7 +278,7 @@ export function Editor({ state, refresh, plan, draftId, photos, title, back, pro
           <p class="hint">${old ? 'Riferimento per i pesi. Non sostituisce la scheda in uso.' : state.plan ? `“${state.plan.name}” verrà archiviata con gli ultimi pesi.` : 'Scheda da seguire in allenamento.'}</p>`}
         ${items.some((i) => !isTyped(i) && tipOf(i)?.weights.some((kg) => kg > 0)) && html`<p class="hint tip">In verde i pesi suggeriti.</p>`}
       </div>
-      ${days.map((d, at) => html`<section class="block" key=${d.key} data-day=${d.key}>
+      ${days.map((d, at) => html`<section class="block" key=${d.key} data-rows=${d.key}>
         <div class="day-name"><input aria-label="Nome del giorno" value=${d.name} maxlength="60" onInput=${(e) => changeDay(d.key, { name: e.target.value })} />
           <${Todo} on=${d.todo} onClick=${() => { save.setError(null); changeDay(d.key, { todo: !d.todo }) }} />
           <button class="square" aria-label=${`Elimina ${d.name}`} onClick=${() => removeDay(d, at)}><${Icon} name="trash" /></button></div>
@@ -287,7 +287,7 @@ export function Editor({ state, refresh, plan, draftId, photos, title, back, pro
           onView=${setViewed} follow=${wide}
           onSplit=${n > 0 && (() => split(d.key, n))}
           onChange=${(change) => changeItem(d.key, i.key, change)}
-          onPlace=${(day, to) => place(i.key, day, to)} onStep=${(by) => step(i.key, at, n, by)}
+          onPlace=${(day, to) => place(i.key, Number(day), to)} onStep=${(by) => step(i.key, at, n, by)}
           onRemove=${() => removeItem(d, i, n)} />`)}</ul>
         <div class="day-end"><button class="link" onClick=${() => addItem(d.key, emptyItem())}><${Icon} name="plus" />Aggiungi esercizio</button>
           <small>${plural(d.items.length, 'esercizio', 'esercizi')}</small></div>
@@ -331,8 +331,8 @@ export const photoUrl = (id, read = true) => `/api/photos/${id}?${read ? 'foglio
 export function Photos({ photos, onOpen, onAdd }) {
   const adding = useAction()
   if (!photos.length && !onAdd) return null
-  return html`<div class="photos">${photos.map((p, n) => html`<button key=${p.id} type="button" onClick=${() => onOpen({ photo: p.id })}>
-      <img src=${photoUrl(p.id)} alt=${`Foto ${n + 1} della scheda, apri`} />${p.failed && html`<span class="warn"><${Icon} name="warning" />Non letta</span>`}</button>`)}
+  return html`<div class="photos">${photos.map((p, n) => html`<button key=${p.id} type="button" aria-label=${`Foto ${n + 1} della scheda, apri${p.failed ? '. Non letta' : ''}`} onClick=${() => onOpen({ photo: p.id })}>
+      <${Picture} src=${photoUrl(p.id)} alt=""><span class="thumb"><${Icon} name="clipboard-text" /></span><//>${p.failed && html`<span class="warn"><${Icon} name="warning" />Non letta</span>`}</button>`)}
     ${onAdd && html`<label class="btn small ${adding.busy ? 'busy' : ''}"><${Icon} name="camera" />${adding.busy ? 'Caricamento' : 'Aggiungi foto'}
       <input type="file" accept="image/*" multiple disabled=${adding.busy} onChange=${(e) => e.target.files.length && adding.run(() => onAdd([...e.target.files]))} /></label>`}</div>
     <${ErrorNote}>${adding.error}<//>`
@@ -362,7 +362,7 @@ function Sheet({ photo, box }) {
   // A picture already loaded is there before the dialog is.
   useEffect(() => { requestAnimationFrame(settle) }, [photo, box?.join()])
   return html`<button type="button" ref=${frame} class=${`viewer ${zoom ? 'zoom' : ''}`} aria-label=${zoom ? 'Rimpicciolisci' : 'Ingrandisci'} onClick=${() => setZoom(!zoom)}>
-    <span><img src=${photoUrl(photo)} alt="Foto della scheda" onLoad=${settle} />
+    <span><${Picture} src=${photoUrl(photo)} alt="Foto della scheda" onLoad=${settle}><p class="empty">Foto non disponibile.</p><//>
       ${box && html`<i style=${{ left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%` }}></i>`}</span></button>`
 }
 
@@ -459,12 +459,11 @@ function Item({ item, tip, state, refresh, open, toggle, onView, onChange, follo
   const nameIs = (change) => onChange({ ...change, unknown: false, guesses: [], check: Boolean(item.checkSets) })
   const setsAre = ({ text, ...change }) => onChange({ ...change, checkSets: false, check: doubtName })
   const summary = [item.rest && `recupero ${item.rest} s`, item.linked && 'alternato', item.notes].filter(Boolean).join(', ')
-  return html`<li id=${`item-${item.key}`} onFocusCapture=${follow && item.strip ? () => onView(item.strip) : undefined} class=${`${open ? 'open' : ''} ${item.check ? 'doubt' : ''}`}>
+  return html`<li id=${`item-${item.key}`} data-row onFocusCapture=${follow && item.strip ? () => onView(item.strip) : undefined} class=${`${open ? 'open' : ''} ${item.check ? 'doubt' : ''}`}>
     <div class="head"><button class="item exercise" aria-expanded=${open} onClick=${toggle}>
       <span class=${doubtName ? 'unsure' : ''}>${item.label || 'Nuovo esercizio'}${summary && html`<small>${summary}</small>`}</span>
       <span class=${`reps ${item.checkSets ? 'unsure' : ''}`}><${Reps} item=${item} none="serie mancanti" /></span><${Icon} name="caret-down" /></button>
-      <button type="button" class="grip" aria-label=${`Sposta ${item.label || 'esercizio'}: trascina, o frecce su e giù`} onPointerDown=${(e) => dragRow(e, onPlace)}
-        onKeyDown=${(e) => { const by = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (by) { e.preventDefault(); onStep(by) } }}><${Icon} name="list" /></button></div>
+      <${Grip} label=${item.label || 'esercizio'} onPlace=${onPlace} onStep=${onStep} /></div>
     ${item.strip?.view && html`<${Strip} ...${item.strip} onView=${onView} />`}
     ${doubtName && !open && html`<div class="guesses" role="group" aria-label=${`Quale esercizio è ${item.label}?`}>
       <button class="chip yes" onClick=${() => nameIs({})}><${Icon} name="check" />${item.unknown ? 'Mantieni nome' : item.name}</button>

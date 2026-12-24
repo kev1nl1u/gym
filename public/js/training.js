@@ -1,24 +1,43 @@
 import {
   html, useEffect, useRef, useState, api, Icon, ErrorNote, Loading, Dialog, NumberInput, Top, Named,
-  useLoad, useAction, useWakeLock, num, big, ago, clock, plural, goal, held, lighter, stepFor, target, targetParts, isBodyweight,
+  useLoad, useWakeLock, go, num, big, ago, arrange, clock, counted, plural, goal, held, lighter, moveTurn, stepFor, target, targetParts, turnsOf, isBodyweight,
 } from './ui.js'
+import { FirstSteps, Trouble } from './account.js'
+import { AddExercise, ChangeExercise } from './added.js'
+import { atHand } from './api.js'
+import { columnsFor, DoneSet, Head, Lines, short, Turns } from './board.js'
 import { Drafts, PlanSource } from './plans.js'
 import { clearReminders, remind } from './push.js'
-import { ExerciseSearch } from './exercises.js'
+import { FREE } from './shared.js'
+import { useWorkouts, workouts } from './workouts.js'
 
 const DEFAULT_REST = 90
-const MAX_COLUMNS = 5
 
 export function Training({ state, refresh }) {
-  if (state.open) return html`<${Workout} key=${state.open} id=${state.open} state=${state} refresh=${refresh} />`
-  if (state.plan) return html`<${Days} state=${state} refresh=${refresh} />`
-  return html`<main class="page"><${Top} title="Carica la scheda" /><${PlanSource} /><${Drafts} state=${state} refresh=${refresh} /><${FreeStart} refresh=${refresh} /></main>`
+  const going = useWorkouts().find((w) => !w.finishedAt)
+  // The weight of an exercise added where there is no network comes from these.
+  useEffect(() => { atHand('strengths') }, [])
+  if (going) return html`<${Session} key=${going.uid} workout=${going} state=${state} refresh=${refresh} />`
+  const start = state.plan ? html`<${Days} state=${state} refresh=${refresh} />`
+    : html`<main class="page"><${Top} title="Carica la scheda" /><${PlanSource} /><${Drafts} state=${state} refresh=${refresh} /><${FreeStart} />${!state.plans.length && html`<${FirstSteps} />`}</main>`
+  return state.open && !workouts.isOver(state.open) ? html`<${Resume} key=${state.open} uid=${state.open} refresh=${refresh}>${start}<//>` : start
 }
 
-function FreeStart({ refresh }) {
-  const { busy, error, run } = useAction()
-  return html`<p class="aside"><button class="link" disabled=${busy} onClick=${() => run(async () => { await api('POST', 'workouts', {}); await refresh() })}>Allenamento libero</button></p>
-    <${ErrorNote}>${error}<//>`
+const FreeStart = () => html`<p class="aside"><button class="link" onClick=${() => workouts.begin()}>${FREE}</button></p>`
+
+/** One going on that this device does not have: started on another one. Without a network another can be started: children. */
+function Resume({ uid, refresh, children }) {
+  const { data, error, reload } = useLoad(async () => {
+    try { workouts.take(await api('GET', `workouts/${uid}`, undefined, { fresh: true })) } catch (err) {
+      if (err.waits) return 'missing'
+      if (err.status !== 404) throw err
+    }
+    // Forgotten there, or over in the meantime.
+    await workouts.wake()
+    if (!workouts.find(uid)) await refresh()
+  }, [uid])
+  if (data === 'missing') return children
+  return html`<main class="page"><${Top} title="Allenamento" /><${ErrorNote} retry=${reload}>${error}<//>${!error && html`<${Loading} />`}</main>`
 }
 
 // --- Before starting: the days of the plan with today's weights ------------------
@@ -43,16 +62,39 @@ function nextDay(all, lastByDay) {
   return days[(days.indexOf(last) + 1) % days.length]
 }
 
+/**
+ * The exercises of a day as they were put in order, or added, before starting it: for the next workout only, the sheet stays as it is.
+ * On this device, until then.
+ */
+function usePrepared(day, days) {
+  const [all, setAll] = useState(() => { try { return JSON.parse(localStorage.getItem('prepared')) ?? {} } catch { return {} } })
+  const mine = all[day.id]
+  function save(items) {
+    // The ones of the sheets before go away.
+    const next = Object.fromEntries(days.filter((d) => all[d.id] && d !== day).map((d) => [d.id, all[d.id]]))
+    if (items && !(items.length === day.items.length && items.every((i, n) => i.key === day.items[n].key))) next[day.id] = { keys: items.map((i) => i.key), added: items.filter((i) => i.free) }
+    setAll(next)
+    Object.keys(next).length ? localStorage.setItem('prepared', JSON.stringify(next)) : localStorage.removeItem('prepared')
+  }
+  if (!mine) return { items: day.items, changed: false, save }
+  return { items: arrange([...day.items, ...mine.added.filter((i) => !day.items.some((x) => x.key === i.key))], mine.keys), changed: true, save }
+}
+
 function Days({ state, refresh }) {
   // Abs and warm-ups after the days that take turns, wherever they are on the sheet.
   const days = [...state.plan.days].sort((a, b) => isExtra(a) - isExtra(b))
-  const next = nextDay(days, state.lastByDay)
-  const [id, setId] = useState(next.id)
+  // With the workouts that are still to be sent.
+  const lastByDay = { ...state.lastByDay, ...Object.fromEntries(useWorkouts().flatMap((w) => w.days.map((d) => [d, w.startedAt]))) }
+  const next = nextDay(days, lastByDay)
+  const [id, setId] = useState(null)
   const chosen = days.find((d) => d.id === id) ?? next
-  const { data, error, reload } = useLoad(() => api('GET', `days/${chosen.id}`), [chosen.id])
-  const start = useAction()
   const [short, title] = splitName(chosen.name)
-  const last = state.lastByDay[chosen.id]
+  const last = lastByDay[chosen.id]
+  const { items, changed, save } = usePrepared(chosen, days)
+  const [dialog, setDialog] = useState(null) // 'add', or the added exercise to change
+  const [there, setThere] = useState(null) // one that somebody wanted to add, and is on the list already
+  const close = () => setDialog(null)
+  const change = (to) => { save(to); setThere(null); close() }
   // Long names do not fit side by side: the chosen day is never cut.
   const bar = useRef(null)
   useEffect(() => bar.current.querySelector('[aria-pressed="true"]').scrollIntoView({ block: 'nearest', inline: 'nearest' }), [chosen.id])
@@ -61,33 +103,30 @@ function Days({ state, refresh }) {
     <nav class="days" ref=${bar} aria-label="Giorni della scheda">${days.map((d) => html`
       <button key=${d.id} class=${d.todo ? 'unsure' : ''} aria-pressed=${d === chosen} onClick=${() => setId(d.id)}>${splitName(d.name)[0]}${d.todo && html`<span class="sr">, da definire</span>`}</button>`)}</nav>
     <section class="lead">
+      ${changed && html`<button class="link" onClick=${() => change(null)}>Ripristina</button>`}
       <h1>${title || short}</h1>
-      <p>${chosen === next && 'In programma. '}${chosen.todo && html`<span class="unsure">Da definire. </span>`}${last ? `Ultima volta: ${ago(last)}.` : !chosen.todo && 'Mai eseguito.'}</p>
+      <p>${chosen === next && !changed && 'In programma. '}${chosen.todo && html`<span class="unsure">Da definire. </span>`}${changed ? 'Modificato solo per questa volta.' : last ? `Ultima volta: ${ago(last)}.` : !chosen.todo && 'Mai eseguito.'}</p>
     </section>
     <div class="scroll">
-      <${ErrorNote} retry=${reload}>${error}<//>
-      ${!data && !error && html`<${Loading} />`}
-      ${data && html`<${DayBoard} items=${data.items} />`}
-      <${FreeStart} refresh=${refresh} />
+      <${DayBoard} items=${items} there=${there} onMove=${(key, to) => change(moveTurn(items, key, to))} onChange=${setDialog} />
+      <p class="aside"><button class="link" onClick=${() => setDialog('add')}><${Icon} name="plus" />Aggiungi esercizio</button>
+        <button class="link" onClick=${() => workouts.begin()}>${FREE}</button></p>
     </div>
-    <div class="dock">
-      <${ErrorNote}>${start.error}<//>
-      <button class="btn act" disabled=${start.busy} onClick=${() => start.run(async () => {
-        await api('POST', 'workouts', { dayId: chosen.id })
-        await refresh()
-      })}>Inizia allenamento</button>
-    </div>
+    <div class="dock"><button class="btn act" onClick=${() => { workouts.begin(chosen, items); save(null) }}>Inizia allenamento</button></div>
+    ${dialog === 'add' ? html`<${AddExercise} state=${state} refresh=${refresh} items=${items} ways=${[['Aggiungi', (item) => change([...items, item])]]} onFound=${(item) => { close(); setThere({ key: item.key }) }} onClose=${close} />`
+      : dialog && html`<${ChangeExercise} item=${dialog} onSave=${(item) => change(items.map((i) => (i === dialog ? item : i)))} onRemove=${() => change(items.filter((i) => i !== dialog))} onClose=${close} />`}
   </main>`
 }
 
 const unit = (item) => (item.perSide ? 'kg/lato' : 'kg')
 
-/** The day before starting it, laid out like the board of the workout: the weight to load in every set. */
-function DayBoard({ items }) {
-  const columns = Math.min(MAX_COLUMNS, Math.max(3, ...items.map((i) => i.sets ?? 1)))
-  return html`<table class="board attempts" data-columns=${columns}>
-    <thead><tr><th scope="col">Esercizio</th>${Array.from({ length: columns }, (_, n) => html`<th scope="col" key=${n}><span class="sr">Serie </span>${n + 1}</th>`)}</tr></thead>
-    <tbody>${items.map((item) => {
+/** The day before starting it, laid out like the board of the workout: the weight to load in every set. there: { key } of one to be seen; onChange: of one added to it. */
+function DayBoard({ items, there, onMove, onChange }) {
+  const columns = columnsFor(items.map((i) => i.sets ?? 1))
+  const table = useRef(null)
+  useEffect(() => table.current.querySelector('tr.on')?.scrollIntoView({ block: 'center' }), [there])
+  return html`<table ref=${table} class="board attempts moves" data-rows data-columns=${columns}><${Head} columns=${columns} />
+    <${Turns} items=${items} onMove=${onMove} row=${(item, bars) => {
       const { weights } = item.suggestion
       const cells = Array.from({ length: item.sets ?? 1 }, (_, n) => {
         const weight = weights[n] ?? weights.at(-1)
@@ -96,16 +135,13 @@ function DayBoard({ items }) {
         const below = free && text ? (item.timed ? 's' : 'rip.') : aim(item, n)
         return html`<td key=${n} class="due"><span>${text ? num(text) : '-'}${below && html`<small>${below}</small>`}</span></td>`
       })
-      return inLines(cells, columns).map((line, n, lines) => html`<tr key=${`${item.key}-${n}`}>
-        ${n === 0 && html`<th scope="row" rowspan=${lines.length}><${Named} item=${item}>${[how(item, items), item.perSide && 'kg per lato'].filter(Boolean).join(', ')}<//></th>`}
-        ${line}${blanks(columns - line.length)}</tr>`)
-    })}</tbody>
+      const notes = [how(item, items), item.perSide && 'kg per lato'].filter(Boolean).join(', ')
+      const name = item.free ? html`<button type="button" class="name" aria-label=${`Modifica ${item.label}`} onClick=${() => onChange(item)}>${item.label} <${Icon} name="pencil-simple" />${notes && html`<small>${notes}</small>`}</button>`
+        : html`<${Named} item=${item}>${notes}<//>`
+      return html`<${Lines} key=${item.key} columns=${columns} cells=${cells} name=${html`${bars}${name}`} class=${item.key === there?.key ? 'on' : ''} />`
+    }} />
   </table>`
 }
-
-/** More sets than columns: they continue on the next line, under the same numbers. */
-const inLines = (cells, columns) => Array.from({ length: Math.max(1, Math.ceil(cells.length / columns)) }, (_, n) => cells.slice(n * columns, (n + 1) * columns))
-const blanks = (count) => Array.from({ length: count }, (_, k) => html`<td key=${`empty-${k}`}></td>`)
 
 const inTurn = (items, item) => group(items, item).length > 1 && 'alternato'
 
@@ -128,21 +164,14 @@ function aim(item, n) {
 
 // --- During the workout ------------------------------------------------------------
 
-/** Exercises done in turn, one set each: the run of linked ones around `item`. */
-function group(items, item) {
-  let from = items.indexOf(item)
-  let to = from
-  while (from > 0 && items[from - 1].linked) from--
-  while (items[to].linked && to < items.length - 1) to++
-  return items.slice(from, to + 1)
-}
+/** Exercises done in turn, one set each: the ones linked with `item`. */
+const group = (items, item) => turnsOf(items).find((turn) => turn.includes(item))
 
 // `key`: exercise and name, because a sheet can have the same exercise under two names.
 const setsOf = (item, sets) => sets.filter((s) => s.key === item.key)
 const missing = (item, sets) => setsOf(item, sets).length < (item.sets ?? 1)
-/** Every set asked by the sheet is done. Exercises added on the way have no number of sets: they never end by themselves. */
+/** Every set there was to do is done. One without a number of sets, from before they were asked, never ends by itself. */
 const isOver = (items, sets) => items.some((i) => i.sets) && items.every((i) => !i.sets || !missing(i, sets))
-const short = (item, set, n) => set.reps < (goal(item, n)?.min ?? 0)
 
 /** Where to go after a set: { item, rest }. Between two exercises done in turn there is no rest. */
 function following(items, item, sets) {
@@ -154,6 +183,19 @@ function following(items, item, sets) {
   if (again) return { item: again, rest: true }
   const at = items.indexOf(turn.at(-1)) + 1
   return { item: [...items.slice(at), ...items.slice(0, at)].find((i) => missing(i, sets)) ?? item, rest: true }
+}
+
+/**
+ * The exercise to do now, after the turn of `key` was moved; list: the exercises as they were, next: as they are. The one that was to be done
+ * stays, unless it was put off, or another one was put in front of it before it began.
+ */
+function firstAfter(list, next, key, item, sets) {
+  const moved = group(list, list.find((i) => i.key === key))
+  const [was, is] = [list, next].map((l) => l.indexOf(item))
+  const todo = (some) => some.find((i) => missing(i, sets)) ?? item
+  if (moved.includes(item)) return is > was ? todo([...next.slice(was), ...next]) : item
+  const overtaken = list.indexOf(moved[0]) > was && next.indexOf(moved[0]) < is
+  return overtaken && !group(list, item).some((i) => setsOf(i, sets).length) ? todo(moved) : item
 }
 
 /** Weight and repetitions to propose for the next set of an exercise. */
@@ -237,197 +279,189 @@ function useRest(workoutId) {
   return { rest, left, change }
 }
 
-// Sets the server does not have yet survive a closed page: they are sent again when the workout is opened.
-const unsent = {
-  key: (id) => `sets-${id}`,
-  read: (id) => { try { return JSON.parse(localStorage.getItem(unsent.key(id))) ?? [] } catch { return [] } },
-  keep: (id, list) => (list.length ? localStorage.setItem(unsent.key(id), JSON.stringify(list)) : localStorage.removeItem(unsent.key(id))),
-}
-
-async function openWorkout(id) {
-  for (const set of unsent.read(id)) {
-    // Refused by the server: it would never go through.
-    await api('POST', `workouts/${id}/sets`, set).catch((err) => { if (err.offline) throw err })
-  }
-  unsent.keep(id, [])
-  return api('GET', `workouts/${id}`)
-}
-
-function Workout({ id, state, refresh }) {
-  const { data, error, reload } = useLoad(() => openWorkout(id), [id])
-  if (!data) {
-    return html`<main class="page"><${Top} title="Allenamento" /><${ErrorNote} retry=${reload}>${error}<//>${!error && html`<${Loading} />`}</main>`
-  }
-  return html`<${Session} workout=${data} state=${state} refresh=${refresh} />`
-}
-
+/** workout: see workouts.js. It can change under the eyes, when it was touched on another device. */
 function Session({ workout, state, refresh }) {
-  const [info, setInfo] = useState({ name: workout.name, days: workout.days })
-  const [items, setItems] = useState(workout.items)
-  // Sets saved on the server have an `id`; the others are on their way or failed.
-  const [sets, setSets] = useState(() => workout.sets.map((s) => ({ ...s, uid: `saved-${s.id}` })))
-  const [currentKey, setCurrentKey] = useState(() => (items.find((i) => missing(i, sets)) ?? items[0])?.key)
-  const [values, setValues] = useState(() => (items.length ? proposal(items.find((i) => i.key === currentKey), sets) : null))
-  const [editing, setEditing] = useState(null)
+  const { items, sets } = workout
+  const first = items.find((i) => missing(i, sets)) ?? items[0]
+  const [currentKey, setCurrentKey] = useState(first?.key)
+  const item = items.find((i) => i.key === currentKey) ?? first
+  const [values, setValues] = useState(() => (item ? proposal(item, sets) : null))
+  const offered = useRef({ key: item?.key, ...values }) // the last ones proposed
+  const [edited, setEdited] = useState(null) // code of the set being corrected
   const [verdict, setVerdict] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [message, setMessage] = useState('')
-  const clockState = useRest(workout.id)
-  const change = useAction()
-  useEffect(() => unsent.keep(workout.id, sets.filter((s) => !s.id).map(({ failed: _, ...s }) => s)), [sets])
+  const [shown, setShown] = useState(null) // { key } of the exercise that was just added, or moved, to be kept in sight
+  const clockState = useRest(workout.uid)
   // The clock stays readable from the bench.
   useWakeLock()
 
-  const item = items.find((i) => i.key === currentKey)
   const done = item ? setsOf(item, sets) : []
-  const failed = sets.filter((s) => s.failed)
-  const blocks = (state.plan?.days ?? []).filter((d) => isExtra(d) && !info.days.includes(d.id))
+  const editing = done.find((s) => s.uid === edited)
+  const refused = sets.filter((s) => s.refused)
+  const blocks = (state.plan?.days ?? []).filter((d) => isExtra(d) && !workout.days.includes(d.id))
+  const alone = !workout.days.length // without a sheet
+  const pending = items.some((i) => missing(i, sets))
 
+  function propose(next, list) {
+    const now = proposal(next, list)
+    offered.current = { key: next.key, ...now }
+    setValues(now)
+  }
   function select(next, list = sets) {
-    setEditing(null)
-    change.setError(null)
+    setEdited(null)
     setCurrentKey(next.key)
-    setValues(proposal(next, list))
+    propose(next, list)
   }
-
-  async function send(set) {
-    setSets((list) => list.map((s) => (s.uid === set.uid ? { ...s, failed: null } : s)))
-    try {
-      const { id } = await api('POST', `workouts/${workout.id}/sets`, set)
-      setSets((list) => list.map((s) => (s.uid === set.uid ? { ...s, id } : s)))
-    } catch (err) {
-      setSets((list) => list.map((s) => (s.uid === set.uid ? { ...s, failed: err.message } : s)))
-    }
+  /** Chosen by hand: the notification at the end of the rest says it too. */
+  function choose(next) {
+    const { rest, left, change } = clockState
+    const then = ahead(next, sets)
+    if (left > 0 && then && then !== rest.next) change({ ...rest, next: then })
+    select(next)
   }
+  // The sheet was changed meanwhile: the numbers nobody has touched follow it.
+  useEffect(() => {
+    const { key, weight, reps } = offered.current
+    if (item && !editing && (key !== item.key || (values.weight === weight && values.reps === reps))) propose(item, sets)
+  }, [items])
 
   function save() {
-    const set = { uid: crypto.randomUUID(), key: item.key, exerciseId: item.exerciseId, label: item.label, weight: values.weight ?? 0, reps: values.reps, timed: item.timed, perSide: item.perSide }
-    const list = [...sets, set]
+    const set = { key: item.key, exerciseId: item.exerciseId, label: item.label, weight: values.weight ?? 0, reps: values.reps, timed: item.timed, perSide: item.perSide }
     const good = !short(item, set, done.length)
-    setSets(list)
-    setVerdict({ uid: set.uid, good })
+    const list = workouts.add(workout, [set]).sets
+    setVerdict({ uid: list.at(-1).uid, good })
     const next = following(items, item, list)
     setMessage(`Serie ${done.length + 1} salvata${good ? '' : ', sotto le ripetizioni previste'}. ${next.item !== item ? `Ora ${next.item.label}.` : ''}`)
     const last = ends(list)
     clockState.change(next.rest && !last ? { until: Date.now() + (item.rest ?? DEFAULT_REST) * 1000, next: ahead(next.item, list) } : null)
-    send(set)
     select(next.item, list)
     if (last) setDialog('finish')
   }
 
-  /** Whether the sheet is done with these sets, and was not before. */
-  const ends = (list) => isOver(items, list) && !isOver(items, sets)
+  /** Whether the sheet is done with these sets, and was not before. Without one there can always be another exercise. */
+  const ends = (list) => !alone && isOver(items, list) && !isOver(items, sets)
 
   /** One tap for the whole exercise, when the sets were done without stopping to record them. */
-  async function saveAll() {
+  function saveAll() {
     const made = Array.from({ length: item.sets - done.length }, (_, k) => {
       const n = done.length + k
       return {
-        uid: crypto.randomUUID(), key: item.key, exerciseId: item.exerciseId, label: item.label, timed: item.timed, perSide: item.perSide,
+        key: item.key, exerciseId: item.exerciseId, label: item.label, timed: item.timed, perSide: item.perSide,
         weight: (k && apart(item) ? item.suggestion.weights[n] ?? item.suggestion.weights.at(-1) : null) ?? values.weight ?? 0,
         reps: (k ? goal(item, n)?.max : null) ?? values.reps,
       }
     })
-    const list = [...sets, ...made]
-    setSets(list)
+    const list = workouts.add(workout, made).sets
     setVerdict(null)
     const next = following(items, item, list)
     setMessage(`${made.length} serie salvate. ${next.item !== item ? `Ora ${next.item.label}.` : ''}`)
     clockState.change(null)
     select(next.item, list)
     if (ends(list)) setDialog('finish')
-    // One after the other: the order of the sets is the order they arrive in.
-    for (const set of made) await send(set)
   }
 
-  const saveEdit = () => change.run(async () => {
-    const edited = { weight: values.weight ?? 0, reps: values.reps, timed: item.timed }
-    await api('PUT', `sets/${editing.id}`, edited)
-    const list = sets.map((s) => (s.uid === editing.uid ? { ...s, ...edited } : s))
-    setSets(list)
-    select(item, list)
-  })
-  const removeEdit = () => change.run(async () => {
-    await api('DELETE', `sets/${editing.id}`)
-    const list = sets.filter((s) => s.uid !== editing.uid)
-    setSets(list)
-    select(item, list)
-  })
-
+  const saveEdit = () => select(item, workouts.correct(workout, edited, { weight: values.weight ?? 0, reps: values.reps }).sets)
+  const removeEdit = () => select(item, workouts.drop(workout, edited).sets)
   function edit(owner, set) {
-    if (set.failed) return send(set)
-    if (!set.id) return
     setCurrentKey(owner.key)
-    setEditing(set)
+    setEdited(set.uid)
     setValues({ weight: set.weight, reps: set.reps })
   }
 
-  function add({ exercise, label }) {
+  /** One more exercise: to do now, in front of the one that was next, or at the end. */
+  function add(added, now) {
     setDialog(null)
-    const known = items.find((i) => i.key === `${exercise.id}|${label}`)
-    if (known) return select(known)
-    change.run(async () => {
-      const added = await api('GET', `exercises/${exercise.id}/suggestion?workout=${workout.id}&label=${encodeURIComponent(label)}`)
-      setItems((list) => [...list, added])
-      select(added)
-    })
+    const turn = now && item ? group(items, item) : null
+    const at = turn ? items.indexOf(turn[0]) + (turn.some((i) => missing(i, sets)) ? 0 : turn.length) : items.length
+    workouts.arrange(workout, [...items.slice(0, at), added, ...items.slice(at)])
+    setMessage(`Aggiunto: ${added.label}.`)
+    if (now) choose(added)
+    else setShown({ key: added.key })
+  }
+  function change(added) {
+    setDialog(null)
+    workouts.arrange(workout, items.map((i) => (i === item ? added : i)))
+    choose(added)
+  }
+  function takeAway() {
+    setDialog(null)
+    const at = items.indexOf(item)
+    const left = items.filter((i) => i !== item)
+    workouts.arrange(workout, left)
+    const next = [...left.slice(at), ...left].find((i) => missing(i, sets)) ?? left.at(-1)
+    if (next) choose(next)
   }
 
-  const addBlock = (d) => change.run(async () => {
-    const updated = await api('POST', `workouts/${workout.id}/days`, { dayId: d.id })
-    setInfo({ name: updated.name, days: updated.days })
-    const added = updated.items.filter((i) => !items.some((x) => x.key === i.key))
-    setItems((list) => [...list, ...added])
-    if (!item && added.length) select(added[0])
-  })
+  /** Puts an exercise, and the ones done in turn with it, in another place. The one to do now can change: see firstAfter(). */
+  function place(key, to) {
+    const next = moveTurn(items, key, to)
+    workouts.arrange(workout, next)
+    const now = editing ? item : firstAfter(items, next, key, item, sets)
+    if (now === item) setShown({ key })
+    else choose(now)
+  }
+
+  function addBlock(d) {
+    workouts.join(workout, d)
+    if (!item && d.items.length) select(d.items[0])
+  }
 
   const total = items.reduce((n, i) => n + (i.sets ?? 0), 0)
   return html`<main class="session live">
     <header class="top slim">
-      <h1>${info.name}</h1>
+      <h1>${workout.name}</h1>
       <button class="link" onClick=${() => setDialog('finish')}>Termina</button>
     </header>
 
-    ${item ? html`<${Attempt} item=${item} items=${items} done=${done.length} editing=${editing ? done.findIndex((s) => s.uid === editing.uid) + 1 : 0} values=${values} setValues=${setValues} />`
-      : html`<section class="lead"><h1>Seleziona un esercizio</h1><p>Peso proposto in base alle ultime sedute.</p></section>`}
+    ${item ? html`<${Attempt} item=${item} items=${items} done=${done.length} editing=${editing ? done.findIndex((s) => s.uid === editing.uid) + 1 : 0} values=${values} setValues=${setValues} onChange=${item.free && (() => setDialog('change'))} />`
+      : html`<section class="lead"><h1>Aggiungi un esercizio</h1><p>Peso proposto in base alle ultime sedute.</p></section>`}
 
     <div class="scroll">
-      ${items.length > 0 && html`<${Board} items=${items} sets=${sets} current=${item} editing=${editing} values=${values} fresh=${verdict?.uid} onSelect=${select} onEdit=${edit} />`}
+      ${items.length > 0 && html`<${Board} items=${items} sets=${sets} current=${item} editing=${editing} values=${values} fresh=${verdict?.uid} shown=${shown} onSelect=${choose} onEdit=${edit} onMove=${place} />`}
       <p class="aside">
-        ${blocks.map((d) => html`<button key=${d.id} class="link" disabled=${change.busy} onClick=${() => addBlock(d)}><${Icon} name="plus" />${d.name}</button>`)}
-        <button class="link" onClick=${() => setDialog('add')}><${Icon} name="plus" />Aggiungi esercizio</button></p>
+        ${blocks.map((d) => html`<button key=${d.id} class="link" onClick=${() => addBlock(d)}><${Icon} name="plus" />${d.name}</button>`)}
+        ${item && (pending || !alone) && html`<button class="link" onClick=${() => setDialog('add')}><${Icon} name="plus" />Aggiungi esercizio</button>`}</p>
     </div>
 
     <div class="dock">
       <p class="sr" role="status">${message}</p>
-      <${ErrorNote} retry=${failed.length > 0 && (() => failed.forEach(send))}>${failed.length > 0 && `${plural(failed.length, 'serie non salvata', 'serie non salvate')}. ${failed[0].failed}`}<//>
-      <${ErrorNote}>${change.error}<//>
+      <${ErrorNote} retry=${() => workouts.retry()}>${workout.error}<//>
+      <${ErrorNote}>${refused.length > 0 && `${plural(refused.length, 'serie non accettata', 'serie non accettate')}. ${refused[0].refused}`}<//>
+      <${Trouble} training />
       <${Clock} state=${clockState} verdict=${verdict} />
       ${item && html`<${Controls} item=${item} values=${values} setValues=${setValues} />
         ${editing ? html`<div class="pair">
-            <button class="btn danger" disabled=${change.busy} onClick=${removeEdit}>Elimina serie</button>
-            <button class="btn act" disabled=${change.busy || !ready(item, values)} onClick=${saveEdit}>Correggi serie</button>
+            <button class="btn danger" onClick=${removeEdit}>Elimina serie</button>
+            <button class="btn act" disabled=${!ready(item, values)} onClick=${saveEdit}>Correggi serie</button>
           </div>`
         : item.sets && isOver(items, sets) ? html`<div class="save">
-            <button class="btn act" onClick=${() => setDialog('finish')}>Termina allenamento</button>
+            ${alone ? html`<button class="btn act" onClick=${() => setDialog('add')}>Aggiungi esercizio</button>` : html`<button class="btn act" onClick=${() => setDialog('finish')}>Termina allenamento</button>`}
             <button class="btn" disabled=${!ready(item, values)} onClick=${save}>Serie extra</button>
           </div>`
         : html`<div class="save">
-            <button class="btn act" disabled=${!ready(item, values)} onClick=${save}>${ready(item, values) ? `Salva serie ${done.length + 1}` : 'Inserisci il peso'}</button>
+            <button class="btn act" disabled=${!ready(item, values)} onClick=${save}>${lacks(item, values) ?? `Salva serie ${done.length + 1}`}</button>
             ${item.sets - done.length > 1 && ready(item, values) && html`<button class="btn" aria-label=${`Salva insieme le ${item.sets - done.length} serie rimaste`} onClick=${saveAll}>Tutte e ${item.sets - done.length}</button>`}
           </div>`}`}
-      ${!item && html`<button class="btn act" onClick=${() => setDialog('add')}>Seleziona esercizio</button>`}
+      ${!item && html`<button class="btn act" onClick=${() => setDialog('add')}>Aggiungi esercizio</button>`}
     </div>
 
-    ${dialog === 'finish' && html`<${Finish} workout=${workout} sets=${sets} total=${total} onClose=${() => setDialog(null)} refresh=${refresh} />`}
-    ${dialog === 'add' && html`<${ExerciseSearch} title="Aggiungi esercizio" state=${state} refresh=${refresh} onPick=${add} onClose=${() => setDialog(null)} />`}
+    ${dialog === 'finish' && html`<${Finish} workout=${workout} total=${total} onClose=${() => setDialog(null)} />`}
+    ${dialog === 'add' && html`<${AddExercise} state=${state} refresh=${refresh} items=${items} uid=${workout.uid} onFound=${(i) => { setDialog(null); choose(i) }} onClose=${() => setDialog(null)}
+      ways=${pending ? [['Aggiungi in fondo', (i) => add(i, false)], ['Esegui ora', (i) => add(i, true)]] : [['Aggiungi', (i) => add(i, true)]]} />`}
+    ${dialog === 'change' && html`<${ChangeExercise} item=${item} uid=${workout.uid} onSave=${change} onRemove=${done.length ? null : takeAway} onClose=${() => setDialog(null)} />`}
   </main>`
 }
 
-const ready = (item, { weight, reps }) => reps > 0 && (weight > 0 || item.equipment === 'corpo' || item.timed)
+/** What is still missing to save a set, null when nothing is. The most is the one of the server. */
+export function lacks(item, { weight, reps }) {
+  if (!(reps > 0 && reps <= 3600)) return item.timed ? 'Inserisci i secondi' : 'Inserisci le ripetizioni'
+  return (weight > 0 || item.equipment === 'corpo' || item.timed) && !(weight > 1000) ? null : 'Inserisci il peso'
+}
+const ready = (item, values) => !lacks(item, values)
 
 /** The declared attempt: the number to load, bigger than anything else. */
-function Attempt({ item, items, done, editing, values, setValues }) {
+function Attempt({ item, items, done, editing, values, setValues, onChange }) {
   const free = isBodyweight(item, values.weight)
   const kg = html`<${NumberInput} fit value=${values.weight} onChange=${(weight) => setValues({ ...values, weight })} aria-label=${`${weightLabel(item)} in kg`} placeholder="0" />`
   const reps = html`<${NumberInput} fit whole value=${values.reps} onChange=${(n) => setValues({ ...values, reps: n })} aria-label=${item.timed ? 'Secondi' : 'Ripetizioni'} placeholder="0" />`
@@ -438,6 +472,7 @@ function Attempt({ item, items, done, editing, values, setValues }) {
   const why = editing ? 'Modifica i valori o elimina la serie.'
     : [item.notes && `${item.notes[0].toUpperCase()}${item.notes.slice(1)}.`, done ? item.followed && lastTime(item) : item.suggestion.reason].filter(Boolean).join(' ')
   return html`<section class="attempt">
+    ${onChange && html`<button class="square" aria-label=${`Modifica ${item.label}`} onClick=${onChange}><${Icon} name="pencil-simple" /></button>`}
     <${Title} key=${item.key} item=${item} />
     <p class="step">${editing ? `Correggi la serie ${editing}` : extra ? `Serie ${done + 1}, extra` : `Serie ${done + 1}${item.sets ? ` di ${item.sets}` : ''}`}<span>${target(item)}</span></p>
     <div class="declared" data-long=${free ? 2 : num(values.weight ?? 0).length}>
@@ -465,41 +500,30 @@ function lastTime({ last: { sets, date } }) {
   return `Ultima volta, ${ago(date)}: ${text}`
 }
 
-function Board({ items, sets, current, editing, values, fresh, onSelect, onEdit }) {
+/** shown: { key } of an exercise that has just been added, or moved. */
+function Board({ items, sets, current, editing, values, fresh, shown, onSelect, onEdit, onMove }) {
   const width = (i) => {
     const done = setsOf(i, sets).length
     return Math.max(i.sets ?? 0, done + (i === current && !editing && done >= (i.sets ?? 0) ? 1 : 0))
   }
-  const columns = Math.min(MAX_COLUMNS, Math.max(3, ...items.map(width)))
+  const columns = columnsFor(items.map(width))
   const table = useRef(null)
+  const see = (row, block) => row?.scrollIntoView({ block, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   // The exercise can change by itself after a set: keep its row in sight.
-  useEffect(() => {
-    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
-    table.current.querySelector('tr.on')?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
-  }, [current?.key])
+  useEffect(() => see(table.current.querySelector('tr.on'), 'center'), [current?.key])
+  useEffect(() => { if (shown) see(table.current.querySelector(`[data-key="${CSS.escape(shown.key)}"]`), 'nearest') }, [shown])
 
-  return html`<table ref=${table} class="board attempts" data-columns=${columns}>
-    <thead><tr><th scope="col">Esercizio</th>${Array.from({ length: columns }, (_, n) => html`<th scope="col" key=${n}><span class="sr">Serie </span>${n + 1}</th>`)}</tr></thead>
-    <tbody>${items.map((item) => {
+  return html`<table ref=${table} class="board attempts moves" data-rows data-columns=${columns}><${Head} columns=${columns} />
+    <${Turns} items=${items} onMove=${onMove} row=${(item, bars) => {
       const done = setsOf(item, sets)
-      const cells = Array.from({ length: width(item) }, (_, n) => cell(item, done, n))
-      const lines = inLines(cells, columns)
-      return lines.map((line, n) => html`<tr key=${`${item.key}-${n}`} class=${item === current ? 'on' : ''}>
-        ${n === 0 && html`<th scope="row" rowspan=${lines.length}><button class="name" aria-current=${item === current ? 'true' : undefined} onClick=${() => onSelect(item)}>${item.label}${how(item, items) && html`<small>${how(item, items)}</small>`}</button></th>`}
-        ${line}${blanks(columns - line.length)}
-      </tr>`)
-    })}</tbody>
+      const name = html`${bars}<button class="name" data-key=${item.key} aria-current=${item === current ? 'true' : undefined} onClick=${() => onSelect(item)}>${item.label}${how(item, items) && html`<small>${how(item, items)}</small>`}</button>`
+      return html`<${Lines} key=${item.key} columns=${columns} cells=${Array.from({ length: width(item) }, (_, n) => cell(item, done, n))} name=${name} class=${item === current ? 'on' : ''} />`
+    }} />
   </table>`
 
   function cell(item, done, n) {
     const set = done[n]
-    if (set) {
-      const free = isBodyweight(item, set.weight)
-      const missed = short(item, set, n)
-      const label = `Serie ${n + 1}: ${free ? '' : `${num(set.weight)} kg per `}${set.reps} ${item.timed ? 'secondi' : 'ripetizioni'}${missed ? ', sotto le previste' : ''}. ${set.failed ? 'Non salvata, riprova' : 'Correggi'}`
-      return html`<td key=${set.uid} class=${`done ${missed ? 'miss' : ''} ${set.uid === fresh ? 'fresh' : ''} ${editing?.uid === set.uid ? 'editing' : ''}`}>
-        <button aria-label=${label} onClick=${() => onEdit(item, set)}>${set.failed ? html`<${Icon} name="warning" />` : html`<b>${num(free ? set.reps : set.weight)}</b>`}<small>${free ? (item.timed ? 's' : 'rip.') : `×${set.reps}`}</small></button></td>`
-    }
+    if (set) return html`<${DoneSet} key=${set.uid} item=${item} set=${set} n=${n} state=${editing?.uid === set.uid ? 'editing' : set.uid === fresh ? 'fresh' : ''} onOpen=${() => onEdit(item, set)} />`
     const isNext = item === current && n === done.length && !editing
     const { weights } = item.suggestion
     const weight = isNext ? values.weight : apart(item) ? weights[n] ?? weights.at(-1) : done.at(-1)?.weight ?? weights.at(-1)
@@ -511,7 +535,7 @@ function Board({ items, sets, current, editing, values, fresh, onSelect, onEdit 
   }
 }
 
-const weightLabel = (item) => (item.equipment === 'corpo' ? 'Zavorra' : item.perSide ? 'Peso per lato' : item.equipment === 'manubri' ? 'Peso di un manubrio' : 'Peso')
+export const weightLabel = (item) => (item.equipment === 'corpo' ? 'Zavorra' : item.perSide ? 'Peso per lato' : item.equipment === 'manubri' ? 'Peso di un manubrio' : 'Peso')
 
 function Controls({ item, values, setValues }) {
   const weight = values.weight ?? 0
@@ -520,16 +544,15 @@ function Controls({ item, values, setValues }) {
   const setWeight = (kg) => setValues({ ...values, weight: Math.max(0, Math.round(kg * 100) / 100) })
   // An empty barbell weighs 20 kg: the first tap on + goes there.
   const first = weight === 0 && item.equipment === 'bilanciere' && !item.perSide ? 20 : weight + up
-  const jump = item.timed ? 5 : 1
   const setReps = (n) => setValues({ ...values, reps: Math.max(1, n) })
-  const counts = item.timed ? 'Secondi' : 'Ripetizioni'
+  const { label: counts, by: jump, names: [fewer, more] } = counted(item.timed)
   return html`<div class="controls">
     <div role="group" aria-label=${weightLabel(item)}><span>${weightLabel(item)}</span>
       <button class="btn" aria-label=${`Togli ${num(down)} kg`} disabled=${weight <= 0} onClick=${() => setWeight(weight - down)}><${Icon} name="minus" /></button>
       <button class="btn" aria-label=${`Aggiungi ${num(up)} kg`} onClick=${() => setWeight(first)}><${Icon} name="plus" /></button></div>
     <div role="group" aria-label=${counts}><span>${counts}</span>
-      <button class="btn" aria-label=${item.timed ? 'Togli 5 secondi' : 'Togli una ripetizione'} disabled=${(values.reps ?? 0) <= 1} onClick=${() => setReps((values.reps ?? 0) - jump)}><${Icon} name="minus" /></button>
-      <button class="btn" aria-label=${item.timed ? 'Aggiungi 5 secondi' : 'Aggiungi una ripetizione'} onClick=${() => setReps((values.reps ?? 0) + jump)}><${Icon} name="plus" /></button></div>
+      <button class="btn" aria-label=${fewer} disabled=${(values.reps ?? 0) <= 1} onClick=${() => setReps((values.reps ?? 0) - jump)}><${Icon} name="minus" /></button>
+      <button class="btn" aria-label=${more} onClick=${() => setReps((values.reps ?? 0) + jump)}><${Icon} name="plus" /></button></div>
   </div>`
 }
 
@@ -545,28 +568,24 @@ function Clock({ state: { rest, left, change }, verdict }) {
   </div>`
 }
 
-function Finish({ workout, sets, total, onClose, refresh }) {
-  const { busy, error, run } = useAction()
-  // The last ones can still be on their way: they are waited for.
-  const lost = sets.filter((s) => s.failed).length
-  const waiting = sets.some((s) => !s.id && !s.failed)
-  const saved = sets.filter((s) => !s.failed)
-  const volume = saved.reduce((n, s) => n + (s.timed ? 0 : s.weight * s.reps), 0)
-  const minutes = Math.max(1, Math.round((Date.now() - new Date(workout.started_at)) / 60_000))
+/** Minutes from the start to the last set. */
+export const lasted = ({ startedAt, sets }) => Math.max(1, Math.round((Math.max(...sets.map((s) => new Date(s.at))) - new Date(startedAt)) / 60_000))
+export const volumeOf = (sets) => sets.reduce((n, s) => n + (s.timed ? 0 : s.weight * s.reps), 0)
+
+function Finish({ workout, total, onClose }) {
+  const { uid, sets } = workout
+  const volume = volumeOf(sets)
+  function end() {
+    localStorage.removeItem(`rest-${uid}`)
+    remind(null)
+    workouts.finish(workout)
+    if (sets.length) go(`#/progressi/seduta/${uid}`)
+  }
   return html`<${Dialog} title="Terminare l’allenamento?" onClose=${onClose}>
-    ${saved.length
-      ? html`<p>${plural(saved.length, 'serie', 'serie')}${total > saved.length ? ` su ${total}` : ''}, ${plural(minutes, 'minuto', 'minuti')}${volume ? `, volume ${big(volume)} kg` : ''}.</p>`
+    ${sets.length
+      ? html`<p>${plural(sets.length, 'serie', 'serie')}${total > sets.length ? ` su ${total}` : ''}, ${plural(lasted(workout), 'minuto', 'minuti')}${volume ? `, volume ${big(volume)} kg` : ''}.</p>`
       : html`<p>Nessuna serie salvata. L’allenamento non verrà registrato.</p>`}
-    ${lost > 0 && html`<p>${plural(lost, 'serie non salvata andrà persa', 'serie non salvate andranno perse')}.</p>`}
-    <${ErrorNote}>${error}<//>
     <div class="pair"><button class="btn" onClick=${onClose}>Continua</button>
-      <button class="btn act" disabled=${busy || waiting} onClick=${() => run(async () => {
-        await api('POST', `workouts/${workout.id}/finish`, {})
-        localStorage.removeItem(`rest-${workout.id}`)
-        remind(null)
-        unsent.keep(workout.id, [])
-        await refresh()
-        if (saved.length) location.hash = `#/progressi/seduta/${workout.id}`
-      })}>Termina</button></div>
+      <button class="btn act" onClick=${end}>Termina</button></div>
   <//>`
 }

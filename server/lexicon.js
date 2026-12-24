@@ -30,6 +30,8 @@ export const SET_SHAPES = (() => {
     for (const [r, usual] of Object.entries(REPS)) {
       const cost = few + usual
       add(`${n}X${r}`, `${n}x${r}`, cost)
+      // Two columns of a table, "4   8": sheets typed on a computer.
+      add(`${n} ${r}`, `${n}x${r}`, cost + 1.5)
       for (const drop of [6, 8, 10]) {
         if (drop > r) continue
         for (const word of ['SC', 'SCARICO']) for (const pct of [30, 20]) add(`${n}X${r}+${drop}${word}${pct}%`, `${n}x${r}+${drop} sc. ${pct}%`, cost + 0.6 + (drop !== Number(r)) * 0.8 + (pct !== 30) * 1.5 + (word !== 'SC') * 1.2)
@@ -43,7 +45,7 @@ export const SET_SHAPES = (() => {
     }
     for (const s of [40, 45, 60, 90]) add(`${n}X${s}"`, `${n}x${s}"`, few + 0.6)
     add(`${n}X30-60"`, `${n}x30-60"`, few + 0.8)
-    for (const [range, usual] of Object.entries(RANGES)) for (const shape of [range, range.replace('-', '/')]) add(`${n}X${shape}`, `${n}x${range}`, few + usual + 0.5)
+    for (const [range, usual] of Object.entries(RANGES)) for (const shape of [range, range.replace('-', '/')]) for (const by of ['X', ' ']) add(`${n}${by}${shape}`, `${n}x${range}`, few + usual + (by === 'X' ? 0.5 : 2))
     for (const word of ['ES', 'ESAUR', 'ESAURIM', 'MAX']) {
       add(`${n}X${word}`, `${n}xES`, few + 0.8)
       add(`${n}SETX${word}`, `${n}xES`, few + 1.5)

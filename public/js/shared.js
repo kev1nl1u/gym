@@ -1,5 +1,14 @@
 // Rules shared by the server (reading, suggestions) and the app (what is shown).
 
+/** The calendar day of a moment where the app runs: "2026-12-23". */
+export function dayOf(time = Date.now()) {
+  const d = new Date(time)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** The name of a workout until a day of the sheet joins it. */
+export const FREE = 'Allenamento libero'
+
 const STEP = { bilanciere: 2.5, manubri: 2, macchina: 5, cavo: 2.5, corpo: 2.5 }
 export const EQUIPMENT = Object.keys(STEP)
 
@@ -29,6 +38,9 @@ export function plates(load, { bar, perSide, step }) {
   // With big steps the closest weight can be too much: then the one below.
   return near > unit && (perSide ? 2 * near + bar : near) > 1.1 * load ? near - unit : near
 }
+
+/** The weight to use today for some sets of some repetitions, out of a strength as server/forecast.js tells it: { kg, bar, perSide, step }. */
+export const weightFor = (strength, equipment, sets, reps) => plates(strength.kg * share(reps, sets), { ...strength, step: (kg) => Math.min(stepFor(equipment, kg), strength.step ?? Infinity) })
 
 /** Repetitions asked for set number `n` (from 0): { min, max }, or null when the plan does not say. */
 export function goal(item, n = 0) {
@@ -192,4 +204,26 @@ export function moveItem(days, key, dayKey, at) {
     }
     return { ...d, items: items.map((i, n) => ({ ...i, linked: n < items.length - 1 && turn.get(i.key) === turn.get(items[n + 1].key) })) }
   })
+}
+
+/** The exercises of a workout with the ones done in turn together: [[a], [b, c], [d]]. */
+export function turnsOf(items) {
+  const turns = []
+  items.forEach((i, n) => (items[n - 1]?.linked ? turns.at(-1).push(i) : turns.push([i])))
+  return turns
+}
+
+/** The exercises of a workout as they were put in order: keys, all the ones there were then. One that came later goes to the end. */
+export function arrange(items, keys) {
+  const at = new Map(keys.map((key, n) => [key, n]))
+  const place = (turn) => Math.min(...turn.map((i) => at.get(i.key) ?? keys.length))
+  return turnsOf(items).sort((a, b) => place(a) - place(b)).flat()
+}
+
+/** The same exercises after one was moved, with the ones done in turn with it, to place `to` among the other turns. */
+export function moveTurn(items, key, to) {
+  const turns = turnsOf(items)
+  const mine = turns.find((t) => t.some((i) => i.key === key))
+  const others = turns.filter((t) => t !== mine)
+  return [...others.slice(0, to), mine, ...others.slice(to)].flat()
 }

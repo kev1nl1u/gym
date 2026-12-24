@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app">Palestra</string>
+    <color name="background">#1c1f1e</color>
+    <color name="tabs">#131514</color>
+    <color name="act">#7ee787</color>
+    <!-- The colours of public/style.css, before the page is there. -->
+    <style name="App" parent="android:Theme.Material.NoActionBar" xmlns:tools="http://schemas.android.com/tools">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorBackground">@color/background</item>
+        <item name="android:colorAccent">@color/act</item>
+        <item name="android:colorPrimaryDark">@color/background</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/tabs</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
+        <item name="android:enforceStatusBarContrast" tools:targetApi="29">false</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/background</item>
+    </style>
+</resources>

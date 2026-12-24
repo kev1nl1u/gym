@@ -7,10 +7,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openDb } from '../server/db.js'
+import { openDb } from '../server/disk.js'
 import { rankExercises } from '../server/names.js'
 import { expired } from '../server/backup.js'
 import { createStore } from '../server/store.js'
+import { pausedIn } from '../public/js/pauses.js'
 import { lighter, lookUp, moveItem, plates, share, target as shown } from '../public/js/shared.js'
 
 const ex = (name) => CATALOG.find((e) => e.name === name)
@@ -23,6 +24,16 @@ const lifted = (...rows) => createForecast(rows.map(([name, period, weight, reps
   exercise: { ...ex(name), muscle: groupOf(ex(name).muscle), id: name }, period, date: ago(1000 - period * 60), perSide: false, label: name, plan: `Scheda ${period}`, item: {}, sets: [{ weight, reps }], ...more,
 })))
 const did = (weight, reps, d = 5) => ({ date: ago(d), sets: reps.map((r) => ({ weight, reps: r })) })
+/** A workout as the pages send it: when it begins, at every set, when it is over. */
+const start = (store, dayId) => {
+  const uid = crypto.randomUUID()
+  store.saveWorkout({ uid, days: dayId ? [dayId] : [] })
+  return store.workout(uid)
+}
+const lift = (store, w, ...sets) => store.saveWorkout({ uid: w.uid, known: true, sets })
+const end = (store, w) => store.saveWorkout({ uid: w.uid, known: true, finished: true })
+/** A day of the sheet in use, as it is before starting it. */
+const today = (store, id) => store.state().plan.days.find((d) => d.id === id)
 
 test('double progression', () => {
   const t = target('Panca piana')
@@ -114,6 +125,37 @@ test('an exercise left for long follows the form of the others, within limits', 
   // A weight noted wrong hardly counts.
   const odd = lifted(['Squat', 1, 80, 8], ['Squat', 2, 80, 8], ['Squat', 3, 160, 8], ['Squat', 4, 80, 8], ...grown(0))
   assert.ok(Math.abs(start(odd) - 80) <= 5, String(start(odd)))
+})
+
+test('after a pause the weights start again lighter, and come back in some weeks', () => {
+  const day = (d) => new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10)
+  /** What is proposed on a sheet begun after a pause of some days, over since `since`; before it 60 kg on the bench and 40 on the machine. */
+  const after = (days, since, ...more) => {
+    const rows = [['Panca piana', 1, 60, 8, { date: day(since + days) }], ['Lat machine', 1, 100, 8, { date: day(since + days) }], ...more]
+    const list = rows.map(([name, period, weight, reps, about]) => ({ exercise: { ...ex(name), muscle: groupOf(ex(name).muscle), id: name }, period, perSide: false, label: name, plan: null, item: {}, sets: [{ weight, reps }], ...about }))
+    return createForecast(list, null, [{ startedOn: day(since + days), endedOn: day(since) }])
+  }
+  const start = (forecast, name = 'Lat machine') => suggest({ target: { ...target(name, { repsMin: 8, repsMax: 8 }), exercise: { ...ex(name), id: name } }, followed: false, forecast })
+  // Nothing for less than a month, a tenth after one, a fifth after three.
+  assert.deepEqual([20, 40, 200].map((days) => start(after(days, 0)).weights[0]), [100, 90, 80])
+  assert.deepEqual([start(after(20, 0)).reason, start(after(200, 0)).reason], ['', 'Ripresa graduale dopo la pausa.'])
+  // Back in two months, or in half of the pause if it was shorter.
+  assert.deepEqual([0, 14, 42, 56, 90].map((since) => Math.round(100 * (1 - Math.exp(-after(200, since).gone())))), [20, 15, 5, 0, 0])
+  assert.deepEqual([0, 10, 20].map((since) => Math.round(100 * (1 - Math.exp(-after(40, since).gone())))), [10, 5, 0])
+  assert.equal(start(after(200, 90)).reason, '')
+  // What is lifted lighter in the first weeks does not make even lighter the ones still to do, left since a sheet before.
+  const others = ['Pulley', 'Leg press', 'Chest press', 'Leg curl', 'Shoulder press', 'High row']
+  const back = (period, weight, more) => others.map((name) => [name, period, weight, 8, more])
+  const first = after(200, 7, ...back(1, 100, { date: day(300) }), ...back(2, 100, { date: day(207) }))
+  const later = after(200, 7, ...back(1, 100, { date: day(300) }), ...back(2, 100, { date: day(207) }), ...back(3, 80, { date: day(5), own: true }))
+  const [alone, together] = [first, later].map((f) => f.today('Lat machine').best)
+  assert.ok(Math.abs(alone - together) < 0.02, `${alone} ${together}`)
+  // The chart and the calculator say the same: today less than before, and nothing for who has never stopped.
+  assert.ok(first.today('Lat machine').best < Math.log(100 * 1.266) - 0.15)
+  assert.equal(lifted(['Panca piana', 1, 60, 8]).gone(), 0)
+  // Weights written on the sheet before the pause, or after it.
+  const written = (writtenAt) => suggest({ target: target('Lat machine', { weights: [100] }), forecast: after(200, 3), writtenAt })
+  assert.deepEqual([written(day(210)), written(day(1))].map((s) => [s.weights[0], s.basis]), [[80, 'ripresa'], [100, 'scheda']])
 })
 
 test('sets and repetitions, and the weights there are', () => {
@@ -218,19 +260,18 @@ test('store: plan, workout, idempotent sets, edits keep history', () => {
   const store = createStore(openDb(':memory:'))
   const item = { name: 'Panca piana', sets: 3, repsMin: 8, repsMax: 10 }
   let plan = store.savePlan({ name: 'Uno', days: [{ name: 'A', items: [item] }] })
-  let w = store.startWorkout(plan.days[0].id)
+  let w = start(store, plan.days[0].id)
   const exerciseId = w.items[0].exerciseId
-  for (const uid of ['a', 'b', 'b', 'c']) store.addSet(w.id, { uid, exerciseId, weight: 60, reps: 10 })
-  assert.equal(store.workout(w.id).sets.length, 3)
-  assert.equal(store.startWorkout(plan.days[0].id).id, w.id) // resumes the open one
-  store.finishWorkout(w.id)
+  for (const uid of ['a', 'b', 'b', 'c']) lift(store, w, { uid, exerciseId, weight: 60, reps: 10 })
+  assert.equal(store.workout(w.uid).sets.length, 3)
+  end(store, w)
   assert.equal(store.history()[0].volume, 1800)
 
   plan = store.savePlan({ name: 'Uno', days: [{ ...plan.days[0], items: [item, { name: 'Esercizio mio' }] }] }, plan.id)
-  w = store.startWorkout(plan.days[0].id)
+  w = start(store, plan.days[0].id)
   assert.deepEqual(w.items[0].suggestion.weights, [62.5])
-  assert.deepEqual(store.day(plan.days[0].id).items[0].suggestion.weights, [62.5])
-  store.finishWorkout(w.id) // empty: discarded
+  assert.deepEqual(today(store, plan.days[0].id).items[0].suggestion.weights, [62.5])
+  end(store, w) // empty: discarded
   assert.equal(store.history().length, 1)
 
   // The sheet with every kind of notation goes through the database unchanged, and the abs join a day.
@@ -243,11 +284,12 @@ test('store: plan, workout, idempotent sets, edits keep history', () => {
   const [first, held, last, curl] = sheet.days[0].items
   assert.deepEqual([held.hold, last.hold], [2, null])
   assert.deepEqual([first.sets, first.scheme, first.weights, last.linked, curl.perSide, curl.finish.pct], [4, [8, 6, 4, 8], [50, 55, 60, 50], true, true, 30])
-  w = store.startWorkout(sheet.days[0].id)
-  w = store.addDay(w.id, { dayId: sheet.days[1].id })
+  w = start(store, sheet.days[0].id)
+  // Said twice, and with a day that is not on the sheet any more.
+  for (const days of [[sheet.days[0].id, sheet.days[1].id], [sheet.days[0].id, sheet.days[1].id, 999]]) store.saveWorkout({ uid: w.uid, known: true, days })
+  w = store.workout(w.uid)
   assert.deepEqual([w.name, w.items.length, w.items[4].name, w.items[1].hold], ['Giorno A + Addome', 5, 'Plank', 2])
-  assert.equal(store.addDay(w.id, { dayId: sheet.days[1].id }).name, 'Giorno A + Addome')
-  store.finishWorkout(w.id)
+  end(store, w)
 
   store.savePlan({ name: 'Corretta', days: [{ name: 'A', items: [{ label: 'Panca Scott', name: 'Curl panca Scott', read: 'Poses 800t', proposed: 'Panca piana' }, { label: 'Leg curl', name: 'Leg curl', read: 'LEG CURL', proposed: 'Leg curl' }] }] })
   // Only the reading that had to be corrected is remembered, with the name chosen for it.
@@ -281,7 +323,7 @@ test('a plan lasts two months, then goes to the history with its last weights', 
   assert.deepEqual(april.days[0].items[0].last.sets.map((s) => s.weight), [12.5])
 
   // Never done here, but in April: the old weight is the starting point.
-  const [press, low] = store.day(current.days[0].id).items
+  const [press, low] = today(store, current.days[0].id).items
   assert.deepEqual(press.suggestion.weights, [40])
   assert.deepEqual([low.last.plan, low.suggestion.weights, low.followed], ['Aprile', [12.5], false])
   // Where it comes from is not said: only what changes from one workout to the next.
@@ -289,12 +331,12 @@ test('a plan lasts two months, then goes to the history with its last weights', 
 
   // Two workouts: the plan shows the weights of the last one.
   for (const [n, kg] of [40, 45].entries()) {
-    const w = store.startWorkout(current.days[0].id)
-    for (let i = 0; i < 3; i++) store.addSet(w.id, { uid: `${n}-${i}`, exerciseId: press.exerciseId, weight: kg, reps: 8 })
-    store.finishWorkout(w.id)
+    const w = start(store, current.days[0].id)
+    for (let i = 0; i < 3; i++) lift(store, w, { uid: `${n}-${i}`, exerciseId: press.exerciseId, weight: kg, reps: 8 })
+    end(store, w)
   }
   assert.deepEqual(store.plan(current.id).days[0].items[0].last.sets.map((s) => s.weight), [45, 45, 45])
-  const { weights, reason } = store.day(current.days[0].id).items[0].suggestion
+  const { weights, reason } = today(store, current.days[0].id).items[0].suggestion
   assert.deepEqual(weights, [45])
   assert.match(reason, /^Ultima volta: 45 kg × 8, 8, 8\. Completato\. Per 50 kg servono 10 ripetizioni/)
 
@@ -302,9 +344,9 @@ test('a plan lasts two months, then goes to the history with its last weights', 
   const next = store.savePlan({ name: 'Dicembre', startedOn: '2026-12-21', days: [{ name: 'Giorno A', items: [item('Chest press')] }] })
   list = store.state().plans
   assert.deepEqual(list.map((p) => [p.name, p.active, p.endedOn]), [['Dicembre', 1, null], ['Settembre', 0, '2026-12-21'], ['Aprile', 0, '2026-09-24']])
-  const w = store.startWorkout(next.days[0].id)
-  store.addSet(w.id, { uid: 'later', exerciseId: press.exerciseId, weight: 60, reps: 8 })
-  store.finishWorkout(w.id)
+  const w = start(store, next.days[0].id)
+  lift(store, w, { uid: 'later', exerciseId: press.exerciseId, weight: 60, reps: 8 })
+  end(store, w)
   assert.deepEqual(store.plan(current.id).days[0].items[0].last.sets.map((s) => s.weight), [45, 45, 45])
   assert.equal(list[1].workouts, 2)
 
@@ -341,22 +383,22 @@ test('years of old sheets: chained end dates and one history per exercise', () =
   ])
   // An old sheet noted in another way does not change how the current one is read.
   const day = store.state().plan.days[0].id
-  assert.equal(store.day(day).items[0].perSide, false)
+  assert.equal(today(store, day).items[0].perSide, false)
 
   // Once followed in the app, the workouts replace the weights on paper.
-  const w = store.startWorkout(day)
-  store.addSet(w.id, { uid: 'a', exerciseId: id, weight: 42.5, reps: 8 })
-  store.finishWorkout(w.id)
+  const w = start(store, day)
+  lift(store, w, { uid: 'a', exerciseId: id, weight: 42.5, reps: 8 })
+  end(store, w)
   assert.deepEqual(store.exerciseHistory(id).sessions.map((s) => [s.plan, s.top]).slice(-2), [['2024-01-10', 30], [null, 42.5]])
   // Every line knows the sheet it opens, the workouts done from one too.
   const lines = store.exerciseHistory(id).sessions
   assert.ok(lines.every((s) => store.plan(s.planId).days.some((d) => d.items.some((i) => i.exerciseId === id))))
-  assert.deepEqual(lines.map((s) => Boolean(s.workoutId)).slice(-2), [false, true])
-  const alone = store.startWorkout(null)
-  store.addSet(alone.id, { uid: 'alone', exerciseId: id, weight: 20, reps: 8 })
-  store.finishWorkout(alone.id)
+  assert.deepEqual(lines.map((s) => Boolean(s.workout)).slice(-2), [false, true])
+  const alone = start(store, null)
+  lift(store, alone, { uid: 'alone', exerciseId: id, weight: 20, reps: 8 })
+  end(store, alone)
   const last = store.exerciseHistory(id).sessions.at(-1)
-  assert.deepEqual([last.planId, last.workoutId], [null, alone.id])
+  assert.deepEqual([last.planId, last.workout], [null, alone.uid])
 })
 
 test('the history goes on with an estimate, the calculator starts from it', () => {
@@ -433,19 +475,19 @@ test('the trainer\'s names are shown, the standard exercise joins them', () => {
   const plan = (name, startedOn, items) => store.savePlan({ name, startedOn, days: [{ name: 'Giorno A', items }] })
   plan('Vecchia', '2026-01-10', [item('Pull down', 'Lat machine', 60)])
   const now = plan('Attuale', '2026-09-24', [item('Lat machine fr.', 'Lat machine'), item('Pull down', 'Lat machine')])
-  const [front, pull] = store.day(now.days[0].id).items
+  const [front, pull] = today(store, now.days[0].id).items
   assert.deepEqual([front.label, front.name, pull.label, pull.name], ['Lat machine fr.', 'Lat machine', 'Pull down', 'Lat machine'])
   // The other name of the same exercise is a starting point.
   assert.deepEqual([front, pull].map((i) => [i.last.plan, i.last.label, i.suggestion.weights]), [['Vecchia', 'Pull down', [60]], ['Vecchia', 'Pull down', [60]]])
 
   // Both in the same workout: two lines, each with its own weights.
-  const w = store.startWorkout(now.days[0].id)
+  const w = start(store, now.days[0].id)
   assert.deepEqual(w.items.map((i) => i.label), ['Lat machine fr.', 'Pull down'])
-  store.addSet(w.id, { uid: 'a', exerciseId: front.exerciseId, label: front.label, weight: 50, reps: 8 })
-  store.addSet(w.id, { uid: 'b', exerciseId: pull.exerciseId, label: pull.label, weight: 65, reps: 8 })
-  assert.deepEqual(store.workout(w.id).sets.map((s) => [s.key === front.key, s.weight]), [[true, 50], [false, 65]])
-  store.finishWorkout(w.id)
-  const again = store.day(now.days[0].id).items
+  lift(store, w, { uid: 'a', exerciseId: front.exerciseId, label: front.label, weight: 50, reps: 8 })
+  lift(store, w, { uid: 'b', exerciseId: pull.exerciseId, label: pull.label, weight: 65, reps: 8 })
+  assert.deepEqual(store.workout(w.uid).sets.map((s) => [s.key === front.key, s.weight]), [[true, 50], [false, 65]])
+  end(store, w)
+  const again = today(store, now.days[0].id).items
   assert.deepEqual(again.map((i) => i.last.sets[0].weight), [50, 65])
   assert.deepEqual(store.plan(now.id).days[0].items.map((i) => i.last.sets[0].weight), [50, 65])
 
@@ -462,7 +504,7 @@ test('the trainer\'s names are shown, the standard exercise joins them', () => {
 
   // The same exercise twice in a day, for example heavy and then light.
   const twice = plan('Doppia', '2026-12-10', [item('Panca', 'Panca piana', 60), item('Panca', 'Panca piana', 40)])
-  assert.deepEqual(store.day(twice.days[0].id).items.map((i) => [i.label, i.suggestion.weights]), [['Panca', [60]], ['Panca (2)', [40]]])
+  assert.deepEqual(today(store, twice.days[0].id).items.map((i) => [i.label, i.suggestion.weights]), [['Panca', [60]], ['Panca (2)', [40]]])
 })
 
 const line = (label, sets, at, more) => ({ text: `${label} ${sets}`, head: '', label, written: label, fit: 0, setsFit: 0, rule: false, date: null, tail: [], names: rankExercises(label).slice(0, 5).map((r) => ({ ...r, score: -60 * (1 - r.score) })), sets: [{ notation: sets, score: 0 }, { notation: '2x25', score: -20 }], box: [0.1, at, 0.5, 0.04], ends: [0.1, at, 0.6, at], view: [at, 1, 0.05, 0.5], ...more })
@@ -605,6 +647,31 @@ test('the list of exercises is the owner\'s: names, muscles and what trainers ca
   }
 })
 
+test('an exercise added by hand that later joins the list stays the same one', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'palestra-'))
+  try {
+    let db = openDb(dir)
+    // As it was before the list had it.
+    db.exec("DELETE FROM exercises WHERE base = 'Belt squat'")
+    let store = createStore(db)
+    const find = (name) => store.state().exercises.filter((e) => e.name.toLowerCase() === name)
+    const own = store.createExercise({ name: 'Belt Squat', muscle: 'gambe', equipment: 'macchina', names: ['Squat cintura'] })
+    const count = store.state().exercises.length
+    store.savePlan({ name: 'A', startedOn: '2026-01-10', days: [{ name: 'A', items: [{ label: 'Belt sq', name: 'Belt Squat', sets: 3, repsMin: 6, repsMax: 6, weights: [30], perSide: true }] }] })
+    assert.equal(own.custom, true)
+    db.close()
+    db = openDb(dir)
+    store = createStore(db)
+    const [now, twin] = find('belt squat')
+    assert.deepEqual([now.id, now.name, now.custom, now.own, now.sheets, twin], [own.id, 'Belt Squat', false, ['Squat cintura'], ['Belt sq'], undefined])
+    assert.equal(store.state().exercises.length, count)
+    assert.deepEqual(store.exerciseHistory(own.id).sessions.map((s) => s.top), [30])
+    db.close()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('muscles are chosen by group, and stay exact where it matters', () => {
   const store = createStore(openDb(':memory:'))
   const { exercises, muscles } = store.state()
@@ -626,9 +693,9 @@ test('a name joined to the wrong exercise is moved, with its past', () => {
   const item = (label, name, kg) => ({ label, name, sets: 3, repsMin: 8, repsMax: 8, weights: [kg] })
   store.savePlan({ name: 'A', startedOn: '2026-01-10', days: [{ name: 'A', items: [item('Pull down', 'Lat machine', 50), item('Lat mach', 'Lat machine', 60)] }] })
   const plan = store.savePlan({ name: 'B', startedOn: '2026-04-10', days: [{ name: 'A', items: [item('Pull down', 'Lat machine', 55)] }] })
-  const w = store.startWorkout(plan.days[0].id)
-  store.addSet(w.id, { uid: 'a', exerciseId: find('Lat machine').id, label: 'Pull down', weight: 60, reps: 8 })
-  store.finishWorkout(w.id)
+  const w = start(store, plan.days[0].id)
+  lift(store, w, { uid: 'a', exerciseId: find('Lat machine').id, label: 'Pull down', weight: 60, reps: 8 })
+  end(store, w)
   assert.equal(store.moveLabel(find('Lat machine').id, { label: 'Pull down', to: find('Pull down').id }).moved, 2)
   assert.deepEqual(store.exerciseHistory(find('Pull down').id).sessions.map((s) => s.top), [50, 60])
   assert.deepEqual(store.exerciseHistory(find('Lat machine').id).sessions.map((s) => s.top), [60])
@@ -665,11 +732,11 @@ test('lighter weights noted on the sheet are kept apart from the sets', () => {
   const find = (name) => store.state().exercises.find((e) => e.name === name).id
   assert.deepEqual(store.exerciseHistory(find('Chest press')).sessions[0].sets.map((s) => s.weight), [30])
   assert.deepEqual(store.exerciseHistory(find('Lat machine')).sessions[0].sets.map((s) => s.weight), [50, 55, 60])
-  const w = store.startWorkout(plan.days[0].id)
+  const w = start(store, plan.days[0].id)
   assert.deepEqual(w.items[1].suggestion.weights, [50, 55, 60])
-  for (const [n, weight] of [50, 55, 60].entries()) store.addSet(w.id, { uid: `l${n}`, exerciseId: find('Lat machine'), label: lat.label, weight, reps: 9 })
-  store.finishWorkout(w.id)
-  assert.deepEqual(store.day(plan.days[0].id).items[1].suggestion.weights, [55, 60, 65])
+  for (const [n, weight] of [50, 55, 60].entries()) lift(store, w, { uid: `l${n}`, exerciseId: find('Lat machine'), label: lat.label, weight, reps: 9 })
+  end(store, w)
+  assert.deepEqual(today(store, plan.days[0].id).items[1].suggestion.weights, [55, 60, 65])
 })
 
 test('moving an exercise keeps the ones done in turn together', () => {
@@ -687,7 +754,7 @@ test('the weights of a new sheet come before the ones of the sheet it replaces',
   const save = (name, kg, startedOn) => store.savePlan({ name, startedOn, days: [{ name: 'A', items: [{ name: 'Chest press', sets: 4, repsMin: 6, repsMax: 6, weights: [kg] }] }] })
   save('Vecchia', 20, '2026-01-10')
   const plan = save('Nuova', 30)
-  assert.deepEqual(store.day(plan.days[0].id).items[0].suggestion.weights, [30])
+  assert.deepEqual(today(store, plan.days[0].id).items[0].suggestion.weights, [30])
 })
 
 test('the editor suggests the weights that the workouts will propose', () => {
@@ -702,7 +769,7 @@ test('the editor suggests the weights that the workouts will propose', () => {
   const tips = store.tips({ inUse: true, startedOn: '2026-07-13', items: items.map((i, n) => ({ ...i, turn: Boolean(i.linked || items[n - 1]?.linked) })) })
   assert.equal(tips[1].perSide, true) // as the last time
   const plan = at('2026-07-13', items.map((i, n) => ({ ...i, perSide: tips[n].perSide })))
-  const day = store.day(plan.days[0].id).items
+  const day = today(store, plan.days[0].id).items
   assert.deepEqual(day.slice(0, 5).map((i) => i.suggestion.weights), tips.slice(0, 5).map((t) => t.weights))
   assert.deepEqual(day[5].suggestion.weights, [60]) // written on the sheet
   const [eight, six, four, back] = tips[0].weights
@@ -714,10 +781,10 @@ test('the editor suggests the weights that the workouts will propose', () => {
   const id = (name) => store.state().exercises.find((e) => e.name === name).id
   assert.equal(store.exerciseHistory(id('Lat machine')).sessions.length, 2)
   // From the first workout on, one session after the other.
-  const w = store.startWorkout(plan.days[0].id)
-  for (const [n, reps] of [8, 6, 5, 8].entries()) store.addSet(w.id, { uid: `u${n}`, exerciseId: id('Lat machine'), label: 'Lat machine', weight: [50, 55, 60, 50][n], reps })
-  store.finishWorkout(w.id)
-  const [again] = store.day(plan.days[0].id).items
+  const w = start(store, plan.days[0].id)
+  for (const [n, reps] of [8, 6, 5, 8].entries()) lift(store, w, { uid: `u${n}`, exerciseId: id('Lat machine'), label: 'Lat machine', weight: [50, 55, 60, 50][n], reps })
+  end(store, w)
+  const [again] = today(store, plan.days[0].id).items
   assert.deepEqual([again.suggestion.weights, again.followed], [[55, 60, 65, 55], true])
   assert.match(again.suggestion.reason, /^Ultima volta: 50 × 8, 55 × 6, 60 × 5, 50 × 8\. Completato/)
   assert.deepEqual(store.tips({ inUse: true, items: [{ name: 'Mai visto', sets: 3 }] }), [null])
@@ -739,13 +806,13 @@ test('a day left for later: saved with its doubts, defined once it was done', ()
   assert.deepEqual(store.vocabulary().filter((v) => v.text), [])
 
   // Done in part: still to be defined. Then in full.
-  const lift = (labels) => {
-    const w = store.startWorkout(day().id)
-    for (const i of w.items.filter((i) => labels.includes(i.label))) store.addSet(w.id, { uid: `${w.id} ${i.label}`, exerciseId: i.exerciseId, label: i.label, weight: 40, reps: 8 })
-    store.finishWorkout(w.id)
+  const done = (labels) => {
+    const w = start(store, day().id)
+    for (const i of w.items.filter((i) => labels.includes(i.label))) lift(store, w, { uid: `${w.uid} ${i.label}`, exerciseId: i.exerciseId, label: i.label, weight: 40, reps: 8 })
+    end(store, w)
     plan = store.plan(plan.id)
   }
-  lift(['Inato'])
+  done(['Inato'])
   assert.equal(day().todo, true)
 
   // The name is settled: what was lifted follows it, the exercise made for it goes away, the reading is remembered.
@@ -754,7 +821,7 @@ test('a day left for later: saved with its doubts, defined once it was done', ()
   assert.deepEqual([day().todo, day().items[0].doubt, day().items[0].last.sets[0].weight, day().items[1].doubt.checkSets], [true, null, 40, true])
   assert.ok(!store.state().exercises.some((e) => e.name === 'Inato'))
   assert.deepEqual(store.vocabulary().filter((v) => v.text).map((v) => [v.text, v.name]), [['INATO', 'Row machine']])
-  lift(['Squat'])
+  done(['Squat'])
   assert.equal(day().todo, false)
 
   // By hand, whatever is there; it goes away when the sheet is saved with all its weights.
@@ -774,6 +841,54 @@ test('a day left for later: saved with its doubts, defined once it was done', ()
   // On a draft only the other days are to be checked.
   store.newDraft({ name: 'Bozza', startedOn: '2026-12-01', days: [{ name: 'A', items: [squat] }, { name: 'C', todo: true, items: [odd, squat] }], unread: [] })
   assert.deepEqual(store.state().drafts.map((d) => [d.items, d.checks]), [[3, 1]])
+})
+
+test('a pause says when a sheet was really left', () => {
+  const store = createStore(openDb(':memory:'))
+  const sheet = (startedOn, kg, more) => store.savePlan({ name: startedOn, startedOn, ...more, days: [{ name: 'A', items: [{ name: 'Chest press', sets: 4, repsMin: 8, repsMax: 8, weights: [kg] }] }] })
+  const [, long, last] = [['2024-05-21', 30], ['2024-07-22', 40], ['2025-11-04', 35]].map(([on, kg]) => sheet(on, kg))
+  const ends = () => store.state().plans.map((p) => p.endedOn)
+  assert.deepEqual(ends(), [null, '2025-11-04', '2024-07-22'])
+  const pause = (startedOn, endedOn, id) => store.savePause({ startedOn, endedOn }, id)
+  pause('2024-10-01', '2025-10-28') // a week before the next sheet: nobody went back to the old one
+  assert.deepEqual(ends(), [null, '2024-10-01', '2024-07-22'])
+  const [{ id }] = store.state().pauses
+  const chest = store.state().exercises.find((e) => e.name === 'Chest press').id
+  // Its weights are from then: on its page, on the chart, for the suggestions.
+  assert.equal(store.plan(long.id).days[0].items[0].last.date, '2024-10-01')
+  assert.deepEqual(store.exerciseHistory(chest).sessions.map((s) => s.date).slice(0, 2), ['2024-07-22', '2024-10-01'])
+  // In the middle of a sheet: it went on until the next one.
+  pause('2024-08-05', '2024-09-01', id)
+  assert.deepEqual([ends()[1], ...store.state().pauses.map((p) => ({ ...p }))], ['2025-11-04', { id, startedOn: '2024-08-05', endedOn: '2024-09-01' }])
+  // How much of a sheet it takes: what falls within its days.
+  assert.deepEqual([['2024-07-22', '2025-11-04'], ['2024-08-20', '2024-10-01'], ['2024-09-01', '2024-10-01'], ['2024-05-21', '2024-08-05']].map(([from, to]) => pausedIn(store.state().pauses, from, to)), ['4 settimane', '12 giorni', null, null])
+  store.deletePause(id)
+  assert.deepEqual([ends()[1], store.state().pauses], ['2025-11-04', []])
+
+  for (const [from, to, why] of [
+    ['', '2024-09-01', /Inizio: campo obbligatorio/], ['2024-02-31x', '2024-09-01', /Inizio/], ['2024-09-01', '2024-09-01', /dopo l’inizio/], ['2024-09-01', '2999-01-01', /futuro/],
+    ['2024-05-21', '2024-07-22', /“2024-05-21” è tutta nel periodo/],
+  ]) assert.throws(() => pause(from, to), why)
+  assert.throws(() => pause('2024-08-05', '2024-09-01', 99), { status: 404 })
+  pause('2024-10-01', '2025-11-04')
+  pause('2024-10-01', '2025-11-04') // said twice
+  assert.equal(store.state().pauses.length, 1)
+  assert.throws(() => pause('2025-11-01', '2025-11-20'), /Si sovrappone alla pausa dal 01\/10\/2024 al 04\/11\/2025/)
+
+  // There are workouts that say it: not a pause, or a sheet that was used again after it.
+  const train = (planDay, at) => {
+    const uid = crypto.randomUUID()
+    store.saveWorkout({ uid, days: [planDay], startedAt: `${at}T17:00:00.000Z`, sets: [{ uid: `${uid}s`, exerciseId: chest, label: 'Chest press', weight: 40, reps: 8, at: `${at}T17:30:00.000Z` }], finished: true })
+  }
+  train(last.days[0].id, '2026-02-10')
+  assert.throws(() => pause('2026-02-01', '2026-03-01'), /c’è un allenamento, il 10\/02\/2026/)
+  train(last.days[0].id, '2026-02-12')
+  assert.throws(() => pause('2026-02-01', '2026-03-01'), /ci sono 2 allenamenti, il primo il 10\/02\/2026/)
+  pause('2026-02-12', '2026-05-01') // the last day before it, and the first after, can be of training
+  sheet('2026-05-10', 45)
+  assert.equal(ends()[1], '2026-02-12')
+  train(last.days[0].id, '2026-05-01')
+  assert.equal(ends()[1], '2026-05-10')
 })
 
 test('an exercise is looked up in all the sheets, by any of its names', () => {
@@ -803,10 +918,10 @@ test('without a sheet the weight follows the repetitions done', () => {
   const store = createStore(openDb(':memory:'))
   const id = store.state().exercises.find((e) => e.name === 'Panca piana').id
   const workout = (weight, reps) => {
-    const w = store.startWorkout(null)
-    for (const n of [1, 2, 3]) store.addSet(w.id, { uid: crypto.randomUUID(), exerciseId: id, weight, reps })
-    store.finishWorkout(w.id)
-    return store.suggestFor(id, 0, '').suggestion.weights
+    const w = start(store, null)
+    for (const n of [1, 2, 3]) lift(store, w, { uid: crypto.randomUUID(), exerciseId: id, weight, reps })
+    end(store, w)
+    return store.suggestFor(id, {}).suggestion.weights
   }
   // From 8 to 12, then more weight: the same repetitions as the last time are not a reason to go up.
   assert.deepEqual([workout(60, 8), workout(60, 10), workout(60, 12)], [[60], [60], [62.5]])

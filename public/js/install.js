@@ -1,5 +1,12 @@
 import { html, useEffect, useState, Icon } from './ui.js'
 
+/** What the app needs from the browser besides this page: a copy of its files, for when the network is missing. */
+export function setUp() {
+  // Back from the login: the next time the page can come from that copy.
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash)
+  navigator.serviceWorker?.register('/sw.js')
+}
+
 // The browser says when the app can be installed on this device, and opens its own window only after a tap. It never says so
 // inside the app once installed.
 

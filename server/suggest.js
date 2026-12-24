@@ -8,6 +8,10 @@ const SPARE = 1.06 // strength left to who completes every set: the first ones c
 const LEVEL = { principiante: 0.48, intermedio: 0.87, avanzato: 1.13 } // next to the ratios of the catalogue
 const DAY = 86_400_000
 const GUESS = 'Prima volta: stima prudente.'
+const AGAIN = 'Ripresa graduale dopo la pausa.'
+
+/** How much lighter to start again after some days without training: a tenth after a month, a fifth after three. */
+export const lostIn = (days) => (days > 90 ? 0.2 : days > 28 ? 0.1 : 0)
 
 export const oneRepMax = (weight, reps) => (reps <= 1 ? weight : weight * (1 + Math.min(reps, 20) / 30))
 const weightFor = (max, reps) => max / (1 + Math.min(reps + RESERVE, 20) / 30)
@@ -69,10 +73,11 @@ export function suggest({ target, session: past, followed = true, forecast = nul
     return { weights: [best], basis: 'tempo', reason: session && followed ? `${before} ${session.sets.map((s) => s.reps).join(', ')} s. Obiettivo: durata maggiore.` : '' }
   }
   if (written && (!session || !followed || (writtenAt && session.date.slice(0, 10) < writtenAt))) {
-    return { weights: written, basis: 'scheda', reason: '' }
+    const cut = Math.exp(-(forecast?.gone(writtenAt) ?? 0))
+    return cut < 1 ? { weights: written.map((w) => round(w * cut)), basis: 'ripresa', reason: AGAIN } : { weights: written, basis: 'scheda', reason: '' }
   }
   const start = followed && session ? null : forecast?.start(target)
-  if (start) return { weights: start.weights, basis: 'storico', reason: '' }
+  if (start) return { weights: start.weights, basis: 'storico', reason: forecast.gone() ? AGAIN : '' }
   if (session?.sets.length) {
     const next = apart ? fromPyramid() : fromSession()
     return followed ? next : { ...next, reason: '' }
@@ -82,10 +87,10 @@ export function suggest({ target, session: past, followed = true, forecast = nul
   if (guess) return { weights: guess.weights, basis: 'simili', reason: GUESS }
   return fromMass()
 
-  /** After a long break start lighter: 10% after a month, 20% after three. */
+  /** After a long break start lighter, also when nobody has noted it. */
   function pause() {
     const ago = daysSince(session.date, now)
-    return followed && ago > 28 ? { ago, cut: ago > 90 ? 0.8 : 0.9 } : null
+    return followed && lostIn(ago) ? { ago, cut: 1 - lostIn(ago) } : null
   }
   function bestMax() {
     return Math.max(...session.sets.map((s) => oneRepMax(s.weight, s.reps)))

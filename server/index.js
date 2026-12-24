@@ -1,155 +1,24 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { config } from './config.js'
+import { createApp } from './app.js'
 import { identify, checkApiRequest } from './auth.js'
-import { openDb } from './db.js'
+import { openDb, openPhotos } from './disk.js'
 import { keepBackups } from './backup.js'
-import { createStore } from './store.js'
-import { createReader } from './ocr.js'
+import { look } from './python.js'
 import { createRests, loadKeys, throughSocket } from './push.js'
-import { HttpError, readBody, readJson, text } from './util.js'
+import { HttpError, readBody, readJson } from './util.js'
 
 process.umask(0o077)
 const db = openDb(config.dataDir)
-const store = createStore(db)
-const photoDir = path.join(config.dataDir, 'photos')
-fs.mkdirSync(photoDir, { recursive: true })
-
-const photoPath = (file) => path.join(photoDir, file)
-const removePhotos = (files) => files.forEach((f) => fs.rmSync(photoPath(f), { force: true }))
-// Files made from a photo: the sheet alone, and its rows.
-const SHEET = 'foglio-'
-const STRIPS = 'righe-'
-
-const reader = createReader({
-  files: (id) => ({ photo: photoPath(store.photo(id).file), sheet: photoPath(`${SHEET}${randomUUID()}.jpg`), strips: photoPath(`${STRIPS}${randomUUID()}.jpg`) }),
-  own: () => store.vocabulary(),
-  // The photo stays as it was uploaded: a cut that went wrong can be made again.
-  done: (id, page, { sheet, strips }) => removePhotos(store.setPage(id, page, { cut: page.cut ? path.basename(sheet) : null, strips: path.basename(strips) })),
-  failed: (id) => removePhotos(store.setPage(id, { failed: true, lines: [] })),
-  idle: () => store.arrangeDrafts(),
-})
-
-const rests = createRests({ keys: loadKeys(config.dataDir), post: throughSocket(config.pushSocket) })
-
-function imageType(b) {
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return ['jpg', 'image/jpeg']
-  if (b.subarray(0, 8).toString('latin1') === '\x89PNG\r\n\x1a\n') return ['png', 'image/png']
-  if (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return ['webp', 'image/webp']
-  throw new HttpError(415, 'Formato non supportato. Usa JPEG, PNG o WebP.')
-}
-
-// Nothing stays on disk without a place in the app: what no plan shows becomes a draft.
-for (const file of store.strayFiles(fs.readdirSync(photoDir))) {
-  // Left by a reading that was interrupted: it can be made again from its photo.
-  if (file.startsWith(SHEET) || file.startsWith(STRIPS)) { removePhotos([file]); continue }
-  try {
-    store.addPhoto(file, imageType(fs.readFileSync(photoPath(file)))[1], { createdAt: fs.statSync(photoPath(file)).mtime.toISOString() })
-  } catch {
-    console.error('not a photo:', file)
-  }
-}
-store.adoptPhotos()
-
-/** When a photo was taken, if the app says something sensible. */
-function takenAt(value) {
-  const time = Date.parse(value ?? '')
-  return time > Date.UTC(2000, 0) && time < Date.now() + 86_400_000 ? new Date(time).toISOString() : null
-}
-
-// Handlers get { req, res, q, id } and return JSON; `id` is the number in the path.
-const routes = [
-  ['GET', '/api/state', () => ({ ...store.state(), left: reader.left(), version })],
-  ['POST', '/api/exercises', async ({ req }) => store.createExercise(await readJson(req))],
-  ['POST', '/api/tips', async ({ req }) => ({ items: store.tips(await readJson(req)) })],
-  ['PUT', '/api/exercises/:id', async ({ req, id }) => store.updateExercise(id, await readJson(req))],
-  ['POST', '/api/exercises/:id/move', async ({ req, id }) => store.moveLabel(id, await readJson(req))],
-  ['DELETE', '/api/exercises/:id', ({ id }) => { store.deleteExercise(id) }],
-  ['GET', '/api/exercises/:id/history', ({ id }) => store.exerciseHistory(id)],
-  ['GET', '/api/strengths', () => store.strengths()],
-  ['GET', '/api/exercises/:id/suggestion', ({ id, q }) => store.suggestFor(id, Number(q.get('workout')) || 0, text(q.get('label'), 'Nome', 80))],
-
-  ['GET', '/api/days/:id', ({ id }) => store.day(id)],
-  ['PUT', '/api/days/:id', async ({ req, id }) => { store.markDay(id, await readJson(req)) }],
-  ['GET', '/api/plans', () => store.sheets()],
-  ['GET', '/api/plans/:id', ({ id }) => store.plan(id, true)],
-  ['POST', '/api/plans', async ({ req }) => store.savePlan(await readJson(req))],
-  ['PUT', '/api/plans/:id', async ({ req, id }) => store.savePlan(await readJson(req), id)],
-  ['POST', '/api/plans/:id/activate', ({ id }) => store.activate(id)],
-  ['POST', '/api/plans/:id/archive', ({ id }) => store.archive(id)],
-  ['DELETE', '/api/plans/:id', ({ id }) => removePhotos(store.deletePlan(id))],
-
-  ['POST', '/api/drafts', async ({ req }) => store.newDraft(store.typed(text((await readJson(req)).text, 'Testo', 20_000, { required: true })))],
-  ['GET', '/api/drafts/:id', ({ id }) => ({ ...store.draft(id), left: reader.left() })],
-  ['POST', '/api/drafts/:id/open', ({ id }) => store.openDraft(id)],
-  ['PUT', '/api/drafts/:id', async ({ req, id }) => { store.saveDraft(id, (await readJson(req)).data) }],
-  ['DELETE', '/api/drafts/:id', ({ id }) => {
-    const photos = store.deleteDraft(id)
-    photos.forEach((p) => reader.stop(p.id))
-    removePhotos(photos.flatMap((p) => p.files))
-  }],
-
-  ['POST', '/api/photos', async ({ req, q }) => {
-    const draftId = q.has('draft') ? store.draft(Number(q.get('draft')) || 0).id : null
-    const data = await readBody(req, config.maxPhotoBytes)
-    const [ext, mime] = imageType(data)
-    const file = `${randomUUID()}.${ext}`
-    await fs.promises.writeFile(photoPath(file), data)
-    try {
-      const photo = store.addPhoto(file, mime, { draftId, takenAt: takenAt(q.get('taken')) })
-      reader.add(photo.id)
-      return photo
-    } catch (err) {
-      removePhotos([file])
-      throw err
-    }
-  }],
-  // The sheet alone, with ?intera the photo as it was uploaded, with ?righe its rows.
-  ['GET', '/api/photos/:id', async ({ req, res, q, id }) => {
-    const { file, cut, strips, mime } = store.photo(id)
-    if (q.has('righe') && !strips) throw new HttpError(404, 'Foto non ancora letta.')
-    const name = q.has('righe') ? strips : q.has('intera') ? file : cut ?? file
-    res.setHeader('ETag', `"${name}"`)
-    res.setHeader('Cache-Control', 'private, no-cache')
-    if (req.headers['if-none-match'] === `"${name}"`) return res.writeHead(304).end()
-    const data = await fs.promises.readFile(photoPath(name))
-    res.writeHead(200, { 'Content-Type': name === file ? mime : 'image/jpeg', 'Content-Length': data.length })
-    res.end(data)
-  }],
-  // Again, after a reading that failed.
-  ['POST', '/api/photos/:id/read', ({ id }) => {
-    if (!store.photo(id).draft_id) throw new HttpError(409, 'Foto già salvata con una scheda.')
-    removePhotos(store.setPage(id, null))
-    reader.add(id)
-  }],
-  ['POST', '/api/photos/:id/move', async ({ req, id }) => store.movePhoto(id, (await readJson(req)).draft || null)],
-  ['POST', '/api/parse', async ({ req }) => store.parse(text((await readJson(req)).text, 'Testo', 20_000))],
-
-  ['GET', '/api/workouts', () => store.history()],
-  ['POST', '/api/workouts', async ({ req }) => store.startWorkout((await readJson(req)).dayId)],
-  ['GET', '/api/workouts/:id', ({ id }) => store.workout(id)],
-  ['POST', '/api/workouts/:id/days', async ({ req, id }) => store.addDay(id, await readJson(req))],
-  ['DELETE', '/api/workouts/:id', ({ id }) => { store.deleteWorkout(id) }],
-  ['POST', '/api/workouts/:id/finish', ({ id }) => store.finishWorkout(id)],
-  ['POST', '/api/workouts/:id/sets', async ({ req, id }) => store.addSet(id, await readJson(req))],
-  ['PUT', '/api/sets/:id', async ({ req, id }) => store.updateSet(id, await readJson(req))],
-  ['DELETE', '/api/sets/:id', ({ id }) => { store.deleteSet(id) }],
-
-  // The end of a rest, for a phone that will be asleep: see push.js.
-  ['GET', '/api/rest', () => ({ key: rests.key })],
-  ['PUT', '/api/rest', async ({ req }) => { rests.set(await readJson(req)) }],
-
-  ['PUT', '/api/settings', async ({ req }) => store.saveSettings(await readJson(req))],
-  ['POST', '/api/body', async ({ req }) => store.saveBody(await readJson(req))],
-  ['DELETE', '/api/body', ({ q }) => store.deleteBody(q.get('date') || '')],
-].map(([method, route, handler]) => [method, new RegExp(`^${route.replace(':id', '(\\d{1,15})')}$`), handler])
+const photos = openPhotos(config.dataDir)
 
 // --- Static files --------------------------------------------------------------
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json',
 }
 // Read once at the start, so the pages always match the server they talk to.
 const files = new Map()
@@ -169,11 +38,25 @@ const version = createHash('sha256').update([...files].map(([name, f]) => name +
 const index = files.get('/index.html')
 files.set('/', { ...index, data: Buffer.from(index.data.toString().replaceAll('{version}', version)), etag: `"${version}"` })
 files.delete('/index.html')
+// All it takes to open this version without a network: public/sw.js keeps a copy of it.
+files.set('/files.json', {
+  data: Buffer.from(JSON.stringify([...files.keys()].flatMap((name) => (/^\/(js|vendor)\/.*\.js$|^\/style\.css$|^\/icons\/.*\.svg$/.test(name) ? `/v/${version}${name}` : name.startsWith('/fonts/') ? name : [])))),
+  etag: `"${version}"`, ext: '.json',
+})
 // Needed to install the app before the login: the proxy has to let them through too.
 const isPublic = (p) => p === '/manifest.webmanifest' || p.startsWith('/icons/')
 
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self'; "
   + "manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+// --- Requests ------------------------------------------------------------------
+const app = createApp({
+  db,
+  files: photos,
+  look: (names, words) => look(Object.fromEntries(Object.entries(names).map(([what, name]) => [what, photos.at(name)])), words),
+  rests: createRests({ keys: loadKeys(config.dataDir), post: throughSocket(config.pushSocket) }),
+  version: () => version,
+})
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost')
@@ -184,14 +67,9 @@ async function handle(req, res) {
   if (url.pathname.startsWith('/api/')) {
     checkApiRequest(req)
     res.setHeader('Cache-Control', 'no-store')
-    for (const [method, re, handler] of routes) {
-      const m = method === req.method && re.exec(url.pathname)
-      if (!m) continue
-      const out = await handler({ req, res, q: url.searchParams, id: Number(m[1]) })
-      if (!res.writableEnded) sendJson(res, 200, out ?? { ok: true })
-      return
-    }
-    throw new HttpError(404, 'App aggiornata. Ricarica la pagina.')
+    const photo = req.method === 'GET' && /^\/api\/photos\/(\d{1,15})$/.exec(url.pathname)
+    if (photo) return sendPhoto(req, res, app.picture(Number(photo[1]), url.searchParams))
+    return sendJson(res, 200, await app.call(req.method, url, { json: () => readJson(req), bytes: () => readBody(req, config.maxPhotoBytes) }))
   }
 
   const [, asked, name] = /^\/v\/([\w-]+)(\/.+)$/.exec(url.pathname) ?? [null, null, url.pathname]
@@ -205,6 +83,15 @@ async function handle(req, res) {
   if (req.headers['if-none-match'] === etag) return res.writeHead(304).end()
   res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Content-Length': data.length })
   res.end(req.method === 'HEAD' ? undefined : data)
+}
+
+async function sendPhoto(req, res, { name, type }) {
+  res.setHeader('ETag', `"${name}"`)
+  res.setHeader('Cache-Control', 'private, no-cache')
+  if (req.headers['if-none-match'] === `"${name}"`) return res.writeHead(304).end()
+  const data = await fs.promises.readFile(photos.at(name))
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length })
+  res.end(data)
 }
 
 function sendJson(res, status, value) {
@@ -225,8 +112,7 @@ const server = http.createServer((req, res) => {
 })
 
 keepBackups(db, config.dataDir)
-for (const id of store.unreadPhotos()) reader.add(id)
-reader.start()
+app.start()
 
 if (config.listen) {
   const [host, port] = config.listen.split(':')

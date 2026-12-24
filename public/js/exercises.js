@@ -3,6 +3,8 @@ import { plain, searching } from './shared.js'
 
 // The standard exercises: finding one by any of its names, adding and correcting them.
 
+const FEW = 40 // rows drawn when the search opens, out of some hundreds: a phone would take a second for all of them
+
 /** The exercise a name stands for, when it is written exactly like one of the known ones. What was associated by hand comes first. */
 export function exactExercise(exercises, name) {
   const text = plain(name)
@@ -23,7 +25,7 @@ function findExercises(exercises, query) {
   for (const e of exercises) {
     const standard = has(`${e.name} ${e.muscle} ${e.exact}`)
     for (const label of e.labels) if (standard || has(`${label} ${e.name}`)) own.push({ exercise: e, label, note: e.name })
-    const alias = standard ? null : [...e.own, ...e.aliases].find(has)
+    const alias = standard ? null : [...e.own, ...e.aliases, ...e.sheets].find(has)
     if (standard || alias) list.push({ exercise: e, label: e.name, note: alias ? `anche “${alias}”` : e.muscle })
   }
   // The ones that begin like the search come first.
@@ -32,9 +34,10 @@ function findExercises(exercises, query) {
   return { own: own.sort(byLabel), list: list.sort(byLabel) }
 }
 
-/** Search by the trainer's name, the standard one or its abbreviations. none: what to say without results. onPick({ exercise, label }) */
-export function ExerciseSearch({ state, refresh, title, only, none = 'Nessun risultato.', create = true, start = '', onPick, onClose }) {
+/** Search by the trainer's name, the standard one or its abbreviations. none: what to say without results; error: of what follows. onPick({ exercise, label }) */
+export function ExerciseSearch({ state, refresh, title, only, none = 'Nessun risultato.', create = true, start = '', error, onPick, onClose }) {
   const [query, setQuery] = useState(start)
+  const [most, setMost] = useState(FEW)
   const [form, setForm] = useState(null) // { exercise } to correct one, { name } to add one
   const exercises = only ? state.exercises.filter((e) => only.includes(e.id)) : state.exercises
   const { own, list } = useMemo(() => findExercises(exercises, query), [query, state.exercises])
@@ -46,11 +49,15 @@ export function ExerciseSearch({ state, refresh, title, only, none = 'Nessun ris
   }
   const rows = (found) => html`<ul>${found.map((r) => html`<li key=${`${r.exercise.id}${r.label}`}><button class="pick-one" onClick=${() => onPick(r)}><span>${r.label}</span><small>${r.note}</small></button>
     ${create && html`<button class="square" aria-label=${`Modifica ${r.exercise.name}`} onClick=${() => setForm({ exercise: r.exercise })}><${Icon} name="pencil-simple" /></button>`}</li>`)}</ul>`
+  /** The others are drawn before their turn comes, while the list is scrolled. */
+  const more = ({ currentTarget: { scrollTop, clientHeight, scrollHeight } }) => { if (most < own.length + list.length && scrollTop + 3 * clientHeight > scrollHeight) setMost(most + 2 * FEW) }
+  const [mine, others] = [own.slice(0, most), list.slice(0, Math.max(0, most - own.length))]
   return html`<${Dialog} key="search" title=${title} onClose=${onClose}>
     <${Field} label="Nome o muscolo"><input type="search" value=${query} onInput=${(e) => setQuery(e.target.value)} autofocus /><//>
-    ${own.length + list.length > 0 ? html`<div class="picks">
-      ${own.length > 0 && html`<h3>Dalle tue schede</h3>${rows(own)}`}
-      ${list.length > 0 && html`${own.length > 0 && html`<h3>Elenco standard</h3>`}${rows(list)}`}</div>` : html`<p>${none}</p>`}
+    ${own.length + list.length > 0 ? html`<div class="picks" onScroll=${more}>
+      ${mine.length > 0 && html`<h3>Dalle tue schede</h3>${rows(mine)}`}
+      ${others.length > 0 && html`${own.length > 0 && html`<h3>Elenco standard</h3>`}${rows(others)}`}</div>` : html`<p>${none}</p>`}
+    <${ErrorNote}>${error}<//>
     ${create && html`<button class="btn" onClick=${() => setForm({ name: isNew ? name : '' })}><${Icon} name="plus" />${isNew ? `Crea “${name}”` : 'Nuovo esercizio'}</button>`}
   <//>`
 }
