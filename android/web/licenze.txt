@@ -1,4 +1,6 @@
-Palestra usa componenti di altri autori.
+Palestra è software libero, con licenza GNU AGPL versione 3. Codice: https://github.com/kev1nl1u/gym
+
+Usa componenti di altri autori.
 
 Lettura delle foto: PP-OCRv6 di PaddlePaddle (Apache 2.0), con l’ultimo strato adattato alla scrittura a mano; OpenCV 5.1.0 (Apache 2.0) con libjpeg-turbo, libpng, libwebp, zlib, KleidiCV e Carotene; ONNX Runtime 1.22.0 (MIT).
 

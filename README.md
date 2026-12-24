@@ -308,3 +308,10 @@ all'apertura, tornando sull'app o alla fine di un allenamento.
 - Sul dispositivo restano le ultime risposte viste e gli allenamenti da inviare, fino a "Esci". Le foto non vengono conservate per l'uso senza rete.
 - Dati in `~/.local/share/palestra`: `palestra.db`, `photos/` e `backup/`, con una copia del database al giorno (le ultime 14,
   poi una al mese per un anno). È sullo stesso disco: rimedia a un errore, non a un guasto.
+
+## Licenza
+
+Copyright © 2026 Kevin Liu. [GNU AGPL versione 3](LICENSE): chiunque può usare, modificare e ridistribuire l'app, anche a pagamento. Chi ne distribuisce una copia, o
+offre in rete una versione modificata, deve darne anche il codice, con questa stessa licenza.
+
+Librerie, icone e carattere di altri autori hanno le loro: `public/vendor/NOTICE.txt` e `android/web/licenze.txt`, con i testi in `ocr/native/notices/`.
