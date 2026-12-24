@@ -2,11 +2,11 @@
   "name": "palestra",
   "version": "1.0.0",
   "private": true,
-  "description": "Private PWA to track gym plans, sets and weights.",
+  "description": "PWA and Android app to track gym plans, sets and weights, starting from a photo of the sheet.",
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test"
   }
 }

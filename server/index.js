@@ -12,6 +12,10 @@ import { createRests, loadKeys, throughSocket } from './push.js'
 import { HttpError, readBody, readJson } from './util.js'
 
 process.umask(0o077)
+if (!config.publicOrigin) {
+  console.error('Set PALESTRA_ORIGIN, the address of the site, or PALESTRA_LISTEN to try it on this computer: see .env.example.')
+  process.exit(1)
+}
 const db = openDb(config.dataDir)
 const photos = openPhotos(config.dataDir)
 
@@ -56,6 +60,7 @@ const app = createApp({
   look: (names, words) => look(Object.fromEntries(Object.entries(names).map(([what, name]) => [what, photos.at(name)])), words),
   rests: createRests({ keys: loadKeys(config.dataDir), post: throughSocket(config.pushSocket) }),
   version: () => version,
+  logout: config.logout,
 })
 
 async function handle(req, res) {
@@ -120,7 +125,7 @@ if (config.listen) {
 } else if (process.env.LISTEN_FDS === '1') {
   server.listen({ fd: 3 }, () => console.log('palestra on the systemd socket'))
 } else {
-  console.error('Start it through a systemd socket, or set PALESTRA_LISTEN=127.0.0.1:PORT for local tests.')
+  console.error('Set PALESTRA_LISTEN, or start it through a systemd socket.')
   process.exit(1)
 }
 function stop() {

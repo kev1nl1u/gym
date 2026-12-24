@@ -59,6 +59,6 @@ export function Profile({ state, setState }) {
       <p class="hint">Peso calcolato dall’ultima seduta. Nuovi esercizi: stima da schede precedenti, esercizi simili o massa corporea.</p>
     </section>
     <${Reminder} />
-    <${Account} />
+    <${Account} state=${state} />
   </main>`
 }

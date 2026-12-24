@@ -1,9 +1,9 @@
 // Gives a new version to everyone who has the app: node android/publish.mjs [--app]
 //
 // The pages are a small signed file, that the phones take by themselves. Only when the part in Java, the reader or a library has
-// changed (or with --app) there is also a new app, that the phones announce and their browser downloads. What is published is in the folder PALESTRA_APK, given to anyone as
-// https://gym.lkev.in/apk/: palestra.apk is the last app, versions.json the list that the phones look at (Updates.java). To try it apart:
-// PALESTRA_APK, another folder, and PALESTRA_UPDATES, its address.
+// changed (or with --app) there is also a new app, that the phones announce and their browser downloads. What is published is in the folder
+// PALESTRA_APK, given to anyone at the address of the updates: palestra.apk is the last app, versions.json the list that the phones look at
+// (Updates.java). To try it apart: another folder, and its address in PALESTRA_UPDATES. The settings can be in .env: see .env.example.
 import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, sign } from 'node:crypto'
 import fs from 'node:fs'
@@ -13,7 +13,11 @@ import { pages, write } from './pages.mjs'
 
 const here = import.meta.dirname
 const main = path.join(here, 'app/src/main')
-const out = process.env.PALESTRA_APK ?? path.join(os.homedir(), 'palestra-apk')
+const settings = path.join(here, '../.env')
+if (fs.existsSync(settings)) process.loadEnvFile(settings)
+const out = process.env.PALESTRA_APK
+// Without the versions before, the next one would have a number that the phones have already seen.
+if (!out) throw new Error('Set PALESTRA_APK, the folder of what is published: see .env.example.')
 const keys = process.env.PALESTRA_KEYS ?? path.join(os.homedir(), '.config/palestra')
 const env = { ...process.env, PALESTRA_KEYS: keys, ANDROID_HOME: process.env.ANDROID_HOME ?? path.join(os.homedir(), 'Android/Sdk') }
 const KEPT = 2 // versions left for who is downloading them

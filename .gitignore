@@ -1,4 +1,6 @@
 node_modules/
+# The settings of this installation: see .env.example.
+.env
 ocr/venv/
 ocr/models/
 __pycache__/

@@ -1,6 +1,6 @@
 // The only part of the app with a network. It passes on the notifications written and encrypted by push.js, 4 KB each at
-// most and only to the push services of the browsers. It runs on its own, where neither the
-// photos nor the data can be seen; the app reaches it through a socket.
+// most and only to the push services of the browsers. It runs on its own, where neither the photos nor
+// the data can be seen; the app reaches it through a socket.
 import http from 'node:http'
 import https from 'node:https'
 

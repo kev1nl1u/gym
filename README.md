@@ -1,7 +1,7 @@
 # Palestra
 
-La scheda della palestra al posto del foglio: PWA privata, per una persona sola. Fotografi la scheda
-scritta a mano, l'app la trasforma in testo, tu controlli e poi segni i pesi serie per serie.
+La scheda della palestra al posto del foglio. Fotografi la scheda scritta a mano, l'app la trasforma in testo, tu controlli e poi
+segni i pesi serie per serie. È una PWA per una persona sola, sul proprio server, e un'[app Android](#app-android) per chiunque.
 
 ## Cosa fa
 
@@ -254,6 +254,9 @@ chiede. Se il blocco torna senza quel permesso resta il ricorso a Google: https:
 L'elenco è firmato con `updates.pem`, l'APK con `palestra.p12`: stanno fuori dal repo, in `PALESTRA_KEYS`, con la password. **Senza `palestra.p12` chi ha già
 l'app non può più aggiornarla**: va tenuta una copia altrove.
 
+Un'app derivata da questa ha bisogno di chiavi sue, della chiave pubblica corrispondente in `Updates.java`, del suo indirizzo in `PALESTRA_UPDATES` e di un altro
+`applicationId`: altrimenti prenderebbe gli aggiornamenti di questa.
+
 ### Costruirla
 
 ```sh
@@ -272,24 +275,35 @@ fogli finti, tutti giusti: mancano esempi veri.
 ```sh
 python3 -m venv ocr/venv && ocr/venv/bin/pip install -r ocr/requirements.txt && ocr/venv/bin/python -I ocr/ocr.py --setup
 npm test
-PALESTRA_LISTEN=127.0.0.1:8890 PALESTRA_ORIGIN=http://127.0.0.1:8890 PALESTRA_DATA=/tmp/palestra npm start
+cp .env.example .env    # le proprie impostazioni, fuori dal repo
+npm start
 ```
 
-In locale serve l'header `X-Auth-Request-Email` con un indirizzo autorizzato, che in produzione mette il proxy.
+Ogni richiesta deve avere l'header `X-Auth-Request-Email` con un indirizzo ammesso: in produzione lo mette il proxy, in locale chi prova.
 
-## Pubblicazione
+## Installazione
+
+Serve Node 22.13 o successivo e, per leggere le foto, Python come in [Sviluppo](#sviluppo). Le impostazioni sono variabili d'ambiente, tutte in `.env.example`.
+
+L'app è per una persona sola e non ha un login suo: va messa dietro un proxy che lo faccia, per esempio con oauth2-proxy. Il proxy deve:
+
+- togliere da ogni richiesta l'header `X-Auth-Request-Email` che arriva da fuori, e metterlo solo dopo il login, con l'indirizzo verificato: **l'app si fida di quello**;
+- essere l'unico a raggiungere il server: un socket Unix con i permessi giusti, o una porta solo locale;
+- lasciar passare senza login `/manifest.webmanifest` e `/icons/*`, o la PWA non si può installare.
+
+Il server non ha bisogno della rete e può girare senza (con systemd, `PrivateNetwork=yes`). Le notifiche di fine recupero le spedisce `server/sender.mjs`, da avviare a
+parte. `TZ` dice quando cambia il giorno.
 
 Dopo una modifica, anche solo in `public/`, il server va riavviato. I file vengono letti all'avvio, così pagina
 e server sono sempre della stessa versione. La pagina li chiede sotto `/v/<versione>/`, un indirizzo nuovo a ogni modifica:
-un CDN davanti al sito può far tenere ai browser script e stili per 4 ore, qualunque cosa dica il server, e senza questo un aggiornamento
+un CDN davanti al sito può far tenere ai browser script e stili per ore, qualunque cosa dica il server, e senza questo un aggiornamento
 arriverebbe al telefono in ritardo. Una pagina rimasta aperta si ricarica da sola al cambio di schermata, dopo aver saputo della versione nuova:
 all'apertura, tornando sull'app o alla fine di un allenamento.
 
 ## Sicurezza e dati
 
-- Il login lo fa il proxy; l'app ricontrolla l'email e accetta modifiche solo dalla propria
-  origine.
-- Il servizio non ha rete (`PrivateNetwork`): foto e dati non possono uscire dal server. L'unica uscita è la notifica di fine recupero, cifrata e
+- Il login lo fa il proxy; l'app ricontrolla l'email a ogni richiesta e accetta modifiche solo dalla propria origine.
+- Senza rete, foto e dati non possono uscire dal server. L'unica uscita è la notifica di fine recupero, cifrata e
   spedita da un processo che non li vede.
 - Sul dispositivo restano le ultime risposte viste e gli allenamenti da inviare, fino a "Esci". Le foto non vengono conservate per l'uso senza rete.
 - Dati in `~/.local/share/palestra`: `palestra.db`, `photos/` e `backup/`, con una copia del database al giorno (le ultime 14,

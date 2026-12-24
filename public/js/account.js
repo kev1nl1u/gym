@@ -5,13 +5,11 @@ import { useWorkouts, workouts } from './workouts.js'
 
 // What is different on the site and on the phone (android/web/js/account.js).
 
-const OUT = 'https://auth.example.com/oauth2/sign_out?rd=https%3A%2F%2Fgym.example.com%2F'
-
 /** Sets of all the workouts that the server does not have yet. */
 const waiting = (list) => list.reduce((n, w) => n + w.sets.filter((s) => !s.sent).length, 0)
 
 /** The bottom of the profile. */
-export function Account() {
+export function Account({ state }) {
   const { install } = useInstall()
   const lost = waiting(useWorkouts())
   const [asking, setAsking] = useState(false)
@@ -19,7 +17,8 @@ export function Account() {
     for (const { uid } of workouts.list()) workouts.forget(uid)
     localStorage.removeItem('prepared')
     await forget().catch(() => {})
-    location.href = OUT
+    // Where the login ends too: see PALESTRA_LOGOUT.
+    location.href = state.logout ?? '/'
   }
   return html`<p class="aside">${install && html`<button class="link" onClick=${install}><${Icon} name="download-simple" />Installa app</button>`}
     <button class="link" onClick=${() => (lost ? setAsking(true) : leave())}><${Icon} name="sign-out" />Esci</button></p>

@@ -24,7 +24,7 @@ function allowlist() {
 
 export function identify(req) {
   const email = String(req.headers['x-auth-request-email'] || '').trim().toLowerCase()
-  if (!email) throw new HttpError(401, 'Accesso non verificato: manca il login Google.')
+  if (!email) throw new HttpError(401, 'Accesso non verificato: manca il login.')
   if (!allowlist().has(email)) throw new HttpError(403, `${email} non è autorizzato.`)
   return email
 }

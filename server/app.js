@@ -20,8 +20,9 @@ function imageType(data) {
 /**
  * db: see db.js. files: the folder of the photos, { names(), head(name), date(name), save(name, data), remove(names) }.
  * look: how a photo is read, see ocr.js. rests: { key, set() }, see push.js. version(): of the app, for the pages already open.
+ * logout: the address that ends the login, where there is one.
  */
-export function createApp({ db, files, look, rests, version }) {
+export function createApp({ db, files, look, rests, version, logout }) {
   const store = createStore(db)
   const reader = createReader({
     look,
@@ -35,7 +36,7 @@ export function createApp({ db, files, look, rests, version }) {
 
   // Handlers get { q, id, uid, json(), bytes() }: `id` is the number in the path, `uid` the code, the others what comes with the request.
   const routes = [
-    ['GET', '/api/state', () => ({ ...store.state(), left: reader.left(), version: version() })],
+    ['GET', '/api/state', () => ({ ...store.state(), left: reader.left(), version: version(), logout })],
     ['POST', '/api/exercises', async ({ json }) => store.createExercise(await json())],
     ['POST', '/api/tips', async ({ json }) => ({ items: store.tips(await json()) })],
     ['PUT', '/api/exercises/:id', async ({ json, id }) => store.updateExercise(id, await json())],
